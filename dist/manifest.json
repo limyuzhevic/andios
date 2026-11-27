@@ -1,0 +1,23 @@
+{
+  "story": "story.json",
+  "characters": "characters.json",
+  "animation": "animation.js",
+  "assets": [
+    "set/audio/alex_high_energy.mp3",
+    "set/audio/sfx_jump.mp3",
+    "set/audio/sfx_pop.mp3",
+    "set/audio/sfx_uwu.mp3",
+    "set/audio/sfx_walk.mp3",
+    "set/audio/bgm_upbeat_loop.mp3",
+    "set/accessories/back_wings.json",
+    "set/accessories/face_uwu.json",
+    "set/accessories/hat_cap.json",
+    "set/environments/baseplate.json",
+    "set/environments/spawn_location.json",
+    "set/materials/basic_transparent.json",
+    "set/materials/roblox_plastic.json"
+  ],
+  "duration": 35.83333333333333,
+  "fps": 12,
+  "generatedAt": "2026-11-27T15:31:04.093Z"
+}

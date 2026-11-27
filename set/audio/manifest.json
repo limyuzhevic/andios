@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "description": "andios audio assets — ElevenLabs Alex high-pitch energetic voice + SFX",
+  "audio": {
+    "voice": {
+      "id": "alex_high_energy",
+      "provider": "elevenlabs",
+      "voiceId": "Alex",
+      "settings": {
+        "stability": 0.3,
+        "similarityBoost": 0.8,
+        "style": 0.9,
+        "useSpeakerBoost": true,
+        "pitch": 1.4,
+        "speed": 1.15
+      },
+      "description": "High-pitch, energetic Alex voice for Roblox-style narration",
+      "file": "alex_high_energy.mp3"
+    },
+    "sfx": [
+      {
+        "id": "jump",
+        "file": "sfx_jump.mp3",
+        "volume": 0.7,
+        "description": "Cartoony jump sound"
+      },
+      {
+        "id": "pop",
+        "file": "sfx_pop.mp3",
+        "volume": 0.6,
+        "description": "UI pop / punchline accent"
+      },
+      {
+        "id": "uwu",
+        "file": "sfx_uwu.mp3",
+        "volume": 0.5,
+        "description": "Cute 'uwu' vocalization"
+      },
+      {
+        "id": "walk",
+        "file": "sfx_walk.mp3",
+        "volume": 0.3,
+        "loop": true,
+        "description": "Footstep loop"
+      }
+    ],
+    "bgm": [
+      {
+        "id": "upbeat_loop",
+        "file": "bgm_upbeat_loop.mp3",
+        "volume": 0.25,
+        "loop": true,
+        "description": "Upbeat background music loop"
+      }
+    ]
+  },
+  "accessories": [],
+  "environments": [],
+  "materials": []
+}

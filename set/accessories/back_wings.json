@@ -1,0 +1,24 @@
+{
+  "id": "back_wings",
+  "type": "back",
+  "name": "Tiny Wings",
+  "geometry": {
+    "left": {
+      "type": "BoxGeometry",
+      "args": [0.6, 0.4, 0.05],
+      "position": [-0.4, 0.3, -0.35],
+      "rotation": [0, -0.3, 0]
+    },
+    "right": {
+      "type": "BoxGeometry",
+      "args": [0.6, 0.4, 0.05],
+      "position": [0.4, 0.3, -0.35],
+      "rotation": [0, 0.3, 0]
+    }
+  },
+  "material": "roblox_plastic",
+  "color": "#ff69b4",
+  "attachPoint": "torso",
+  "animated": true,
+  "animation": "flap"
+}

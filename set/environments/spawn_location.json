@@ -1,0 +1,22 @@
+{
+  "id": "spawn_location",
+  "type": "prop",
+  "name": "Spawn Location",
+  "geometry": {
+    "base": {
+      "type": "CylinderGeometry",
+      "args": [5, 5, 0.4, 16],
+      "position": [0, 0.2, 0]
+    },
+    "particle": {
+      "type": "Points",
+      "count": 50,
+      "radius": 4,
+      "height": 3,
+      "color": "#ffeb3b"
+    }
+  },
+  "material": "roblox_plastic",
+  "color": "#ffeb3b",
+  "animated": true
+}

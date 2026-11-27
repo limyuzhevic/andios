@@ -1,0 +1,342 @@
+/**
+ * andios — Animation Builder
+ * Builds the timeline and exports animation.js code.
+ * Does NOT instantiate three.js objects during build (runs in Node.js).
+ */
+
+import type {
+  AnimationTimeline,
+  TimelineEvent,
+  Character,
+  Story,
+} from '../types.js';
+import type { CharacterInstance } from '../character/factory.js';
+import { createCharacter, createCharacters } from '../character/factory.js';
+import { createAnimationController, AnimationController } from '../character/animations.js';
+import { AssetLoader, LoadedAssets } from '../assets/loader.js';
+import { AudioManager } from '../audio/manager.js';
+
+// ============================================================================
+// Runtime Scene Interface (for generated code reference)
+// ============================================================================
+
+export interface RuntimeScene {
+  // These are populated at runtime by generated code, not during build
+  scene: any; // THREE.Scene
+  camera: any; // THREE.Camera
+  renderer: any; // THREE.WebGLRenderer
+  characters: Map<string, CharacterInstance>;
+  controllers: Map<string, AnimationController>;
+  audio: AudioManager;
+  timeline: AnimationTimeline;
+  currentTime: number;
+  duration: number;
+  fps: number;
+}
+
+// ============================================================================
+// Animation Builder Class
+// ============================================================================
+
+export class AnimationBuilder {
+  private story: Story;
+  private characters: Character[];
+  private assets: LoadedAssets;
+  private timeline: AnimationTimeline | null = null;
+
+  constructor(story: Story, characters: Character[], assets: LoadedAssets) {
+    this.story = story;
+    this.characters = characters;
+    this.assets = assets;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Build Pipeline (data only, no three.js instantiation)
+  // ---------------------------------------------------------------------------
+
+  async build(): Promise<{ timeline: AnimationTimeline }> {
+    this.createTimeline();
+    return { timeline: this.timeline! };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Timeline Generation (pure data)
+  // ---------------------------------------------------------------------------
+
+  private createTimeline(): void {
+    const events: TimelineEvent[] = [];
+
+    // Beat-based animation triggers
+    let beatTime = 0;
+    this.story.beats.forEach((beat) => {
+      this.characters.forEach((char) => {
+        const clipName = this.beatToAnimation(beat.phase);
+        events.push({
+          time: beatTime + 0.5, // slight delay after beat starts
+          type: 'animation',
+          payload: { characterId: char.id, clipName },
+        });
+      });
+      beatTime += beat.duration;
+    });
+
+    // Dialogue events
+    this.story.dialogue.forEach((line) => {
+      events.push({
+        time: line.timestamp,
+        type: 'dialogue',
+        payload: { characterId: line.characterId, dialogueIndex: this.story.dialogue.indexOf(line) },
+      });
+
+      // Expression change
+      events.push({
+        time: line.timestamp,
+        type: 'expression',
+        payload: { characterId: line.characterId, emotion: line.emotion },
+      });
+    });
+
+    // SFX events (jump, pop, etc.)
+    this.story.dialogue.forEach((line) => {
+      if (line.audioCue && line.audioCue !== 'alex_high_energy') {
+        events.push({
+          time: line.timestamp,
+          type: 'sfx',
+          payload: { sfxId: line.audioCue },
+        });
+      }
+    });
+
+    // Camera events (simple follow)
+    this.characters.forEach((char) => {
+      events.push({
+        time: 0,
+        type: 'camera',
+        payload: { cameraTarget: char.position ?? [0, 3, 0] },
+      });
+    });
+
+    this.timeline = {
+      duration: this.story.durationSeconds,
+      fps: 12,
+      events: events.sort((a, b) => a.time - b.time),
+      characters: this.characters,
+    };
+  }
+
+  private beatToAnimation(phase: 'start' | 'climax' | 'ending'): 'idle' | 'walk' | 'run' | 'jump' | 'wave' | 'dance' | 'uwu_pose' | 'excited_jump' | 'sad_slump' | 'point' | 'sit' | 'fall' {
+    switch (phase) {
+      case 'start': return 'wave';
+      case 'climax': return 'excited_jump';
+      case 'ending': return 'uwu_pose';
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Code Generation (exports animation.js)
+  // ---------------------------------------------------------------------------
+
+  generateAnimationCode(): string {
+    const timelineJson = JSON.stringify(this.timeline, null, 2);
+    const charactersJson = JSON.stringify(this.characters, null, 2);
+
+    return `/**
+ * andios — Generated Animation Code
+ * Story: ${this.story.title}
+ * Duration: ${this.story.durationSeconds}s
+ * Characters: ${this.characters.length}
+ * 
+ * This code is generated by andios. Do not edit manually.
+ * Run with: node animation.js (requires three.js environment)
+ */
+
+import * as THREE from 'three';
+import { createCharacter, createCharacters } from './character/factory.js';
+import { createAnimationController } from './character/animations.js';
+import { AssetLoader } from './assets/loader.js';
+import { AudioManager } from './audio/manager.js';
+
+// ============================================================================
+// Embedded Data
+// ============================================================================
+
+const TIMELINE = ${timelineJson};
+const CHARACTERS = ${charactersJson};
+const STORY_TITLE = "${this.story.title.replace(/"/g, '\\"')}";
+const DURATION = ${this.story.durationSeconds};
+const FPS = 12;
+
+// ============================================================================
+// Runtime Initialization
+// ============================================================================
+
+let scene, camera, renderer;
+let characterInstances = new Map();
+let controllers = new Map();
+let audioManager;
+let currentTime = 0;
+let isPlaying = false;
+let animationId = null;
+
+// Initialize Three.js scene
+async function init() {
+  // Scene
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x87ceeb);
+
+  // Lighting (minimal per Roblox style)
+  const ambient = new THREE.AmbientLight(0xffffff, 0.7);
+  scene.add(ambient);
+  const dir = new THREE.DirectionalLight(0xffffff, 0.6);
+  dir.position.set(50, 100, 50);
+  scene.add(dir);
+
+  // Camera (Orthographic for Roblox feel)
+  const aspect = 16 / 9;
+  const frustumSize = 20;
+  camera = new THREE.OrthographicCamera(
+    -frustumSize * aspect / 2,
+    frustumSize * aspect / 2,
+    frustumSize / 2,
+    -frustumSize / 2,
+    0.1,
+    1000
+  );
+  camera.position.set(0, 15, 30);
+  camera.lookAt(0, 3, 0);
+
+  // Renderer
+  renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
+  renderer.setSize(1920, 1080);
+  renderer.setPixelRatio(1);
+  renderer.shadowMap.enabled = false;
+  document.body.appendChild(renderer.domElement);
+
+  // Load assets
+  const loader = new AssetLoader('./set');
+  const assets = await loader.loadAll();
+
+  // Create characters
+  const instances = createCharacters(CHARACTERS);
+  instances.forEach(inst => {
+    characterInstances.set(inst.id, inst);
+    scene.add(inst.group);
+    const controller = createAnimationController(inst);
+    controllers.set(inst.id, controller);
+  });
+
+  // Audio
+  audioManager = new AudioManager(assets.audio);
+  await audioManager.loadVoice('alex_high_energy');
+  TIMELINE.events.filter(e => e.type === 'dialogue').forEach(e => {
+    const line = TIMELINE.dialogue?.[e.payload.dialogueIndex];
+    if (line) audioManager.queueDialogue(line.characterId, line.line, line.timestamp, line.audioCue);
+  });
+
+  // Environment
+  setupEnvironment();
+
+  // Start loop
+  isPlaying = true;
+  animate();
+}
+
+function setupEnvironment() {
+  // Baseplate
+  const geo = new THREE.BoxGeometry(200, 2, 200);
+  const mat = new THREE.MeshStandardMaterial({ color: 0x9e9e9e, roughness: 1, metalness: 0, flatShading: true });
+  const base = new THREE.Mesh(geo, mat);
+  base.position.y = -1;
+  scene.add(base);
+
+  // Grid
+  const grid = new THREE.GridHelper(200, 50, 0x757575, 0x757575);
+  grid.material.opacity = 0.3;
+  grid.material.transparent = true;
+  scene.add(grid);
+
+  // Spawn
+  const spawnGeo = new THREE.CylinderGeometry(6, 6, 0.5, 16);
+  const spawnMat = new THREE.MeshStandardMaterial({ 
+    color: 0xffeb3b, roughness: 1, metalness: 0, flatShading: true,
+    emissive: 0xffeb3b, emissiveIntensity: 0.3 
+  });
+  const spawn = new THREE.Mesh(spawnGeo, spawnMat);
+  spawn.position.y = -0.25;
+  scene.add(spawn);
+}
+
+// Main animation loop
+function animate() {
+  if (!isPlaying) return;
+  animationId = requestAnimationFrame(animate);
+
+  const delta = 1 / FPS; // Fixed timestep for Roblox feel
+  currentTime += delta;
+
+  // Update controllers
+  controllers.forEach(controller => controller.update(delta));
+
+  // Process timeline events
+  processTimelineEvents(currentTime);
+
+  // Update audio
+  audioManager?.update(currentTime);
+
+  // Render
+  renderer.render(scene, camera);
+
+  // Check end
+  if (currentTime >= DURATION) {
+    stop();
+  }
+}
+
+function processTimelineEvents(time) {
+  TIMELINE.events.forEach(event => {
+    if (Math.abs(event.time - time) < 1 / FPS) {
+      handleEvent(event);
+    }
+  });
+}
+
+function handleEvent(event) {
+  switch (event.type) {
+    case 'animation':
+      const controller = controllers.get(event.payload.characterId);
+      if (controller && event.payload.clipName) {
+        controller.play(event.payload.clipName, 0.15);
+      }
+      break;
+    case 'expression':
+      // Face texture swap would go here
+      console.log(\`Expression: \${event.payload.emotion} for \${event.payload.characterId}\`);
+      break;
+    case 'sfx':
+      audioManager?.playSfx(event.payload.sfxId);
+      break;
+    case 'camera':
+      if (event.payload.cameraTarget) {
+        camera.lookAt(...event.payload.cameraTarget);
+      }
+      break;
+  }
+}
+
+function stop() {
+  isPlaying = false;
+  if (animationId) cancelAnimationFrame(animationId);
+  audioManager?.stopAll();
+  console.log('Animation complete');
+}
+
+// Export for external use
+export { init, animate, stop, scene, camera, renderer, currentTime, DURATION, FPS };
+
+// Auto-start if run directly
+if (import.meta.url === \`file://\${process.argv[1]}\`) {
+  init().catch(console.error);
+}
+`;
+  }
+}

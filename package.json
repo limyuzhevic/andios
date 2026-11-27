@@ -1,0 +1,34 @@
+{
+  "name": "andios",
+  "version": "0.1.0",
+  "description": "Roblox-style video generation pipeline — writes three.js animation code",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "generate": "node dist/index.js",
+    "clean": "rm -rf dist"
+  },
+  "keywords": [
+    "roblox",
+    "threejs",
+    "animation",
+    "video-generation",
+    "blocky"
+  ],
+  "author": "limyuzhevic",
+  "license": "MIT",
+  "dependencies": {
+    "three": "^0.165.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/three": "^0.165.0",
+    "typescript": "^5.5.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

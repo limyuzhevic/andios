@@ -1,0 +1,14 @@
+{
+  "id": "basic_transparent",
+  "name": "Basic Transparent",
+  "type": "MeshBasicMaterial",
+  "properties": {
+    "transparent": true,
+    "opacity": 1.0,
+    "depthWrite": false,
+    "depthTest": true,
+    "side": 2,
+    "color": "#ffffff",
+    "alphaTest": 0.01
+  }
+}

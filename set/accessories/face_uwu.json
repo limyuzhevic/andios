@@ -1,0 +1,21 @@
+{
+  "id": "face_uwu",
+  "type": "face",
+  "name": "UwU Face",
+  "geometry": {
+    "type": "PlaneGeometry",
+    "args": [0.6, 0.4],
+    "position": [0, 0.05, 0.501],
+    "rotation": [0, 0, 0]
+  },
+  "material": "basic_transparent",
+  "texture": "uwu_face.png",
+  "color": "#ffffff",
+  "attachPoint": "head",
+  "emoteVariants": {
+    "uwu": { "texture": "uwu_face.png" },
+    "excited": { "texture": "excited_face.png" },
+    "neutral": { "texture": "neutral_face.png" },
+    "sad": { "texture": "sad_face.png" }
+  }
+}
