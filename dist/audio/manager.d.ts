@@ -1,60 +1,68 @@
 /**
- * andios — Audio Manager
- * Handles ElevenLabs Alex voice, SFX, and BGM with precise timestamp synchronization.
+ * andios v2 — Audio Manager
+ * Handles TTS (Piper), SFX, BGM with precise 60 FPS synchronization
  */
-import type { LoadedAssets } from '../assets/loader.js';
-export interface DialogueQueueItem {
-    characterId: string;
-    text: string;
-    timestamp: number;
-    audioCue: string;
-    played: boolean;
-}
+import { AudioContext, AudioBuffer } from 'web-audio-api';
+import type { LoadedAssets } from '../types';
 export interface AudioConfig {
     masterVolume: number;
-    voiceVolume: number;
+    ttsVolume: number;
     sfxVolume: number;
     bgmVolume: number;
+    sampleRate: number;
+}
+export interface QueuedAudio {
+    id: string;
+    type: 'tts' | 'sfx' | 'bgm';
+    buffer: AudioBuffer;
+    startTime: number;
+    playAt: number;
+    volume: number;
+    loop: boolean;
+    characterId?: string;
+}
+export interface AudioEvent {
+    time: number;
+    type: 'tts' | 'sfx' | 'bgm_start' | 'bgm_stop';
+    payload: any;
 }
 export declare class AudioManager {
     private context;
     private assets;
     private config;
-    private voiceBuffer;
-    private sfxBuffers;
-    private bgmBuffer;
-    private bgmSource;
-    private dialogueQueue;
+    private buffers;
     private gainNodes;
+    private queue;
+    private playingSources;
+    private bgmSource;
     private isInitialized;
-    constructor(assets: LoadedAssets['audio']);
+    private currentTimelineTime;
+    private scheduledEvents;
+    constructor();
     initialize(): Promise<void>;
-    loadVoice(voiceId?: string): Promise<void>;
-    loadSfx(sfxId: string): Promise<AudioBuffer | null>;
-    loadBgm(bgmId?: string): Promise<void>;
-    loadAll(): Promise<void>;
-    playVoice(buffer: AudioBuffer, timestamp?: number): AudioBufferSourceNode | null;
-    playSfx(sfxId: string, timestamp?: number): AudioBufferSourceNode | null;
-    startBgm(bgmId?: string): void;
-    stopBgm(): void;
-    queueDialogue(characterId: string, text: string, timestamp: number, audioCue?: string): void;
-    update(currentTime: number): void;
-    setConfig(config: Partial<AudioConfig>): void;
+    loadAssets(assets: LoadedAssets['audio']): Promise<void>;
+    private loadBuffer;
+    private decodeAudioData;
+    queueTTS(text: string, characterId: string, timestamp: number, options?: any): Promise<void>;
+    private loadAudioFile;
+    queueAudio(audio: QueuedAudio): void;
+    playSFX(sfxId: string, timestamp?: number, volume?: number): void;
+    startBGM(bgmId: string): void;
+    stopBGM(): void;
+    update(timelineTime: number): void;
+    private processQueue;
+    private playBuffer;
+    private processEvents;
+    private handleEvent;
+    scheduleEvent(event: AudioEvent): void;
+    setVolume(channel: 'master' | 'tts' | 'sfx' | 'bgm', volume: number): void;
     private updateVolumes;
     stopAll(): void;
     dispose(): void;
     getContext(): AudioContext | null;
-    getVoiceBuffer(): AudioBuffer | null;
-    getQueuedDialogue(): DialogueQueueItem[];
+    getCurrentTime(): number;
+    getQueuedCount(): number;
+    getPlayingCount(): number;
 }
-export interface ElevenLabsVoiceSettings {
-    stability: number;
-    similarityBoost: number;
-    style: number;
-    useSpeakerBoost: boolean;
-    pitch: number;
-    speed: number;
-}
-export declare const ALEX_DEFAULT_SETTINGS: ElevenLabsVoiceSettings;
-export declare function generateElevenLabsUrl(text: string, settings?: ElevenLabsVoiceSettings): string;
+export declare const audioManager: AudioManager;
 //# sourceMappingURL=manager.d.ts.map

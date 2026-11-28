@@ -1,188 +1,216 @@
 /**
- * andios — Audio Manager
- * Handles ElevenLabs Alex voice, SFX, and BGM with precise timestamp synchronization.
+ * andios v2 — Audio Manager
+ * Handles TTS (Piper), SFX, BGM with precise 60 FPS synchronization
  */
 
-import type { LoadedAssets } from '../assets/loader.js';
+import * as fs from 'fs/promises';
+import * as path from 'path';
+import { AudioContext, AudioBuffer, AudioBufferSourceNode, GainNode } from 'web-audio-api';
+import type { LoadedAssets, AudioTrack } from '../types';
+import { ttsManager } from './tts.js';
+import type { TTSResult } from './tts.js';
+import { configManager } from '../core/config.js';
 
-export interface DialogueQueueItem {
-  characterId: string;
-  text: string;
-  timestamp: number;
-  audioCue: string;
-  played: boolean;
-}
+// ============================================================================
+// Types
+// ============================================================================
 
 export interface AudioConfig {
   masterVolume: number;
-  voiceVolume: number;
+  ttsVolume: number;
   sfxVolume: number;
   bgmVolume: number;
+  sampleRate: number;
 }
 
-const DEFAULT_CONFIG: AudioConfig = {
-  masterVolume: 1.0,
-  voiceVolume: 1.0,
-  sfxVolume: 0.7,
-  bgmVolume: 0.25,
-};
+export interface QueuedAudio {
+  id: string;
+  type: 'tts' | 'sfx' | 'bgm';
+  buffer: AudioBuffer;
+  startTime: number; // In timeline seconds
+  playAt: number; // In audio context time
+  volume: number;
+  loop: boolean;
+  characterId?: string;
+}
+
+export interface AudioEvent {
+  time: number;
+  type: 'tts' | 'sfx' | 'bgm_start' | 'bgm_stop';
+  payload: any;
+}
+
+// ============================================================================
+// Audio Manager
+// ============================================================================
 
 export class AudioManager {
   private context: AudioContext | null = null;
-  private assets: LoadedAssets['audio'];
+  private assets: LoadedAssets['audio'] | null = null;
   private config: AudioConfig;
-  private voiceBuffer: AudioBuffer | null = null;
-  private sfxBuffers: Map<string, AudioBuffer> = new Map();
-  private bgmBuffer: AudioBuffer | null = null;
+  private buffers: Map<string, AudioBuffer> = new Map();
+  private gainNodes: Map<string, GainNode> = new Map();
+  private queue: QueuedAudio[] = [];
+  private playingSources: Map<string, AudioBufferSourceNode> = new Map();
   private bgmSource: AudioBufferSourceNode | null = null;
-  private dialogueQueue: DialogueQueueItem[] = [];
-  private gainNodes: {
-    master: GainNode;
-    voice: GainNode;
-    sfx: GainNode;
-    bgm: GainNode;
-  } | null = null;
-  private isInitialized = false;
+  private isInitialized: boolean = false;
+  private currentTimelineTime: number = 0;
+  private scheduledEvents: AudioEvent[] = [];
 
-  constructor(assets: LoadedAssets['audio']) {
-    this.assets = assets;
-    this.config = { ...DEFAULT_CONFIG };
+  constructor() {
+    const cfg = configManager.get();
+    this.config = {
+      masterVolume: cfg?.audio?.masterVolume ?? 1.0,
+      ttsVolume: 1.0,
+      sfxVolume: cfg?.audio?.sfx?.volume ?? 0.7,
+      bgmVolume: cfg?.audio?.bgm?.volume ?? 0.2,
+      sampleRate: cfg?.audio?.tts?.sampleRate ?? 22050
+    };
   }
-
-  // ============================================================================
-  // Initialization
-  // ============================================================================
 
   async initialize(): Promise<void> {
     if (this.isInitialized) return;
 
-    this.context = new (window.AudioContext || (window as any).webkitAudioContext)();
-    await this.context.resume();
+    // Create audio context
+    this.context = new AudioContext({
+      sampleRate: this.config.sampleRate
+    });
 
-    // Create gain nodes for volume control
-    this.gainNodes = {
-      master: this.context.createGain(),
-      voice: this.context.createGain(),
-      sfx: this.context.createGain(),
-      bgm: this.context.createGain(),
-    };
+    // Create gain nodes for each channel
+    this.gainNodes.set('master', this.context.createGain());
+    this.gainNodes.set('tts', this.context.createGain());
+    this.gainNodes.set('sfx', this.context.createGain());
+    this.gainNodes.set('bgm', this.context.createGain());
 
-    this.gainNodes.master.connect(this.context.destination);
-    this.gainNodes.voice.connect(this.gainNodes.master);
-    this.gainNodes.sfx.connect(this.gainNodes.master);
-    this.gainNodes.bgm.connect(this.gainNodes.master);
+    // Connect chain: channel -> master -> destination
+    this.gainNodes.get('master')!.connect(this.context.destination);
+    this.gainNodes.get('tts')!.connect(this.gainNodes.get('master')!);
+    this.gainNodes.get('sfx')!.connect(this.gainNodes.get('master')!);
+    this.gainNodes.get('bgm')!.connect(this.gainNodes.get('master')!);
 
     this.updateVolumes();
     this.isInitialized = true;
-  }
 
-  async loadVoice(voiceId: string = 'alex_high_energy'): Promise<void> {
-    const voice = this.assets.voice;
-    if (!voice || voice.id !== voiceId) return;
-
-    try {
-      const response = await fetch(`set/audio/${voice.file}`);
-      const arrayBuffer = await response.arrayBuffer();
-      this.voiceBuffer = await this.context!.decodeAudioData(arrayBuffer);
-    } catch (e) {
-      console.warn(`Failed to load voice ${voiceId}:`, e);
+    // Resume context (required by browser policy)
+    if (this.context.state === 'suspended') {
+      await this.context.resume();
     }
   }
 
-  async loadSfx(sfxId: string): Promise<AudioBuffer | null> {
-    const sfx = this.assets.sfx.find(s => s.id === sfxId);
-    if (!sfx) return null;
+  async loadAssets(assets: LoadedAssets['audio']): Promise<void> {
+    this.assets = assets;
 
-    if (this.sfxBuffers.has(sfxId)) return this.sfxBuffers.get(sfxId)!;
+    // Load SFX
+    for (const sfx of assets.sfx) {
+      await this.loadBuffer(`sfx_${sfx.id}`, path.join('set', 'audio', sfx.file));
+    }
 
+    // Load BGM
+    for (const bgm of assets.bgm) {
+      await this.loadBuffer(`bgm_${bgm.id}`, path.join('set', 'audio', bgm.file));
+    }
+
+    // TTS will be generated on-demand
+  }
+
+  private async loadBuffer(id: string, filePath: string): Promise<void> {
     try {
-      const response = await fetch(`set/audio/${sfx.file}`);
-      const arrayBuffer = await response.arrayBuffer();
-      const buffer = await this.context!.decodeAudioData(arrayBuffer);
-      this.sfxBuffers.set(sfxId, buffer);
-      return buffer;
+      const fullPath = path.join(process.cwd(), filePath);
+      const data = await fs.readFile(fullPath);
+      const buffer = await this.decodeAudioData(data);
+      this.buffers.set(id, buffer);
     } catch (e) {
-      console.warn(`Failed to load SFX ${sfxId}:`, e);
-      return null;
+      console.warn(`[Audio] Failed to load ${filePath}:`, e);
     }
   }
 
-  async loadBgm(bgmId: string = 'upbeat_loop'): Promise<void> {
-    const bgm = this.assets.bgm.find(b => b.id === bgmId);
-    if (!bgm) return;
-
-    try {
-      const response = await fetch(`set/audio/${bgm.file}`);
-      const arrayBuffer = await response.arrayBuffer();
-      this.bgmBuffer = await this.context!.decodeAudioData(arrayBuffer);
-    } catch (e) {
-      console.warn(`Failed to load BGM ${bgmId}:`, e);
-    }
+  private async decodeAudioData(data: Buffer): Promise<AudioBuffer> {
+    return new Promise((resolve, reject) => {
+      const arrayBuffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+      this.context!.decodeAudioData(arrayBuffer, resolve, reject);
+    });
   }
 
-  async loadAll(): Promise<void> {
-    await this.loadVoice();
-    await Promise.all(this.assets.sfx.map(s => this.loadSfx(s.id)));
-    await this.loadBgm();
+  // ============================================================================
+  // TTS Integration
+  // ============================================================================
+
+  async queueTTS(text: string, characterId: string, timestamp: number, options?: any): Promise<void> {
+    const result = await ttsManager.synthesize({
+      text,
+      outputPath: path.join(process.cwd(), 'output', 'audio', `tts_${characterId}_${timestamp}.wav`)
+    });
+
+    const buffer = await this.loadAudioFile(result.audioPath);
+    const bufferId = `tts_${characterId}_${timestamp}`;
+    this.buffers.set(bufferId, buffer);
+
+    this.queueAudio({
+      id: bufferId,
+      type: 'tts',
+      buffer,
+      startTime: timestamp,
+      playAt: 0, // Will be calculated at play time
+      volume: this.config.ttsVolume,
+      loop: false,
+      characterId
+    });
+  }
+
+  private async loadAudioFile(filePath: string): Promise<AudioBuffer> {
+    const data = await fs.readFile(filePath);
+    return this.decodeAudioData(data);
   }
 
   // ============================================================================
   // Playback Control
   // ============================================================================
 
-  playVoice(buffer: AudioBuffer, timestamp: number = 0): AudioBufferSourceNode | null {
-    if (!this.context || !this.gainNodes) return null;
-
-    const source = this.context.createBufferSource();
-    source.buffer = buffer;
-    source.connect(this.gainNodes.voice);
-    source.start(this.context.currentTime + timestamp);
-    return source;
+  queueAudio(audio: QueuedAudio): void {
+    this.queue.push(audio);
+    this.queue.sort((a, b) => a.startTime - b.startTime);
   }
 
-  playSfx(sfxId: string, timestamp: number = 0): AudioBufferSourceNode | null {
-    const buffer = this.sfxBuffers.get(sfxId);
-    if (!buffer || !this.context || !this.gainNodes) return null;
-
-    const sfxDef = this.assets.sfx.find(s => s.id === sfxId);
-    const volume = sfxDef?.volume ?? 1.0;
-
-    const source = this.context.createBufferSource();
-    source.buffer = buffer;
-    source.loop = sfxDef?.loop ?? false;
-
-    const gain = this.context.createGain();
-    gain.gain.value = volume * this.config.sfxVolume;
-    gain.connect(this.gainNodes.sfx);
-
-    source.connect(gain);
-    source.start(this.context.currentTime + timestamp);
-    return source;
-  }
-
-  startBgm(bgmId: string = 'upbeat_loop'): void {
-    if (!this.bgmBuffer || !this.context || !this.gainNodes) return;
-
-    // Stop existing
-    if (this.bgmSource) {
-      this.bgmSource.stop();
-      this.bgmSource.disconnect();
+  playSFX(sfxId: string, timestamp: number = 0, volume?: number): void {
+    const buffer = this.buffers.get(`sfx_${sfxId}`);
+    if (!buffer) {
+      console.warn(`[Audio] SFX not found: ${sfxId}`);
+      return;
     }
 
-    this.bgmSource = this.context.createBufferSource();
-    this.bgmSource.buffer = this.bgmBuffer;
-    this.bgmSource.loop = true;
-
-    const gain = this.context.createGain();
-    const bgmDef = this.assets.bgm.find(b => b.id === bgmId);
-    gain.gain.value = (bgmDef?.volume ?? 1.0) * this.config.bgmVolume;
-    gain.connect(this.gainNodes.bgm);
-
-    this.bgmSource.connect(gain);
-    this.bgmSource.start();
+    this.queueAudio({
+      id: `sfx_${sfxId}_${Date.now()}`,
+      type: 'sfx',
+      buffer,
+      startTime: timestamp,
+      playAt: 0,
+      volume: volume ?? this.config.sfxVolume,
+      loop: false
+    });
   }
 
-  stopBgm(): void {
+  startBGM(bgmId: string): void {
+    const buffer = this.buffers.get(`bgm_${bgmId}`);
+    if (!buffer) {
+      console.warn(`[Audio] BGM not found: ${bgmId}`);
+      return;
+    }
+
+    this.stopBGM();
+
+    this.bgmSource = this.context!.createBufferSource();
+    this.bgmSource.buffer = buffer;
+    this.bgmSource.loop = true;
+
+    const gain = this.context!.createGain();
+    gain.gain.value = this.config.bgmVolume;
+    gain.connect(this.gainNodes.get('bgm')!);
+
+    this.bgmSource.connect(gain);
+    this.bgmSource.start(this.context!.currentTime);
+  }
+
+  stopBGM(): void {
     if (this.bgmSource) {
       this.bgmSource.stop();
       this.bgmSource.disconnect();
@@ -191,46 +219,112 @@ export class AudioManager {
   }
 
   // ============================================================================
-  // Dialogue Queue (for ElevenLabs Alex TTS sync)
+  // Timeline Synchronization
   // ============================================================================
 
-  queueDialogue(characterId: string, text: string, timestamp: number, audioCue: string = 'alex_high_energy'): void {
-    this.dialogueQueue.push({
-      characterId,
-      text,
-      timestamp,
-      audioCue,
-      played: false,
-    });
-    this.dialogueQueue.sort((a, b) => a.timestamp - b.timestamp);
+  update(timelineTime: number): void {
+    this.currentTimelineTime = timelineTime;
+
+    // Process queued audio
+    this.processQueue();
+
+    // Update scheduled events
+    this.processEvents();
   }
 
-  update(currentTime: number): void {
-    if (!this.context || !this.voiceBuffer) return;
+  private processQueue(): void {
+    if (!this.context) return;
 
-    this.dialogueQueue.forEach(item => {
-      if (!item.played && currentTime >= item.timestamp - 0.05) { // 50ms early trigger
-        this.playVoice(this.voiceBuffer!, item.timestamp - currentTime);
-        item.played = true;
+    const now = this.context.currentTime;
+    const latency = 0.05; // 50ms lookahead
+
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      const audio = this.queue[i];
+      const playAt = now + (audio.startTime - this.currentTimelineTime) + latency;
+
+      if (playAt <= now + latency) {
+        // Time to play
+        this.playBuffer(audio, playAt);
+        this.queue.splice(i, 1);
       }
+    }
+  }
+
+  private playBuffer(audio: QueuedAudio, playAt: number): void {
+    if (!this.context) return;
+
+    const source = this.context.createBufferSource();
+    source.buffer = audio.buffer;
+    source.loop = audio.loop;
+
+    const gain = this.context.createGain();
+    gain.gain.value = audio.volume;
+    
+    // Connect to appropriate channel
+    const channelGain = this.gainNodes.get(audio.type) || this.gainNodes.get('master')!;
+    gain.connect(channelGain);
+    source.connect(gain);
+
+    source.start(playAt);
+
+    const key = `${audio.type}_${audio.id}`;
+    this.playingSources.set(key, source);
+
+    // Clean up when ended
+    source.onended = () => {
+      this.playingSources.delete(key);
+      gain.disconnect();
+      source.disconnect();
+    };
+  }
+
+  private processEvents(): void {
+    // Process scheduled timeline events
+    this.scheduledEvents = this.scheduledEvents.filter(e => {
+      if (e.time <= this.currentTimelineTime) {
+        this.handleEvent(e);
+        return false; // Remove
+      }
+      return true;
     });
+  }
+
+  private handleEvent(event: AudioEvent): void {
+    switch (event.type) {
+      case 'sfx':
+        this.playSFX(event.payload.sfxId, event.time, event.payload.volume);
+        break;
+      case 'bgm_start':
+        this.startBGM(event.payload.bgmId);
+        break;
+      case 'bgm_stop':
+        this.stopBGM();
+        break;
+    }
+  }
+
+  scheduleEvent(event: AudioEvent): void {
+    this.scheduledEvents.push(event);
+    this.scheduledEvents.sort((a, b) => a.time - b.time);
   }
 
   // ============================================================================
   // Volume Control
   // ============================================================================
 
-  setConfig(config: Partial<AudioConfig>): void {
-    this.config = { ...this.config, ...config };
-    this.updateVolumes();
+  setVolume(channel: 'master' | 'tts' | 'sfx' | 'bgm', volume: number): void {
+    const gain = this.gainNodes.get(channel);
+    if (gain) {
+      gain.gain.value = Math.max(0, Math.min(1, volume));
+      this.config[`${channel}Volume` as keyof AudioConfig] = volume;
+    }
   }
 
   private updateVolumes(): void {
-    if (!this.gainNodes) return;
-    this.gainNodes.master.gain.value = this.config.masterVolume;
-    this.gainNodes.voice.gain.value = this.config.voiceVolume;
-    this.gainNodes.sfx.gain.value = this.config.sfxVolume;
-    this.gainNodes.bgm.gain.value = this.config.bgmVolume;
+    this.setVolume('master', this.config.masterVolume);
+    this.setVolume('tts', this.config.ttsVolume);
+    this.setVolume('sfx', this.config.sfxVolume);
+    this.setVolume('bgm', this.config.bgmVolume);
   }
 
   // ============================================================================
@@ -238,9 +332,12 @@ export class AudioManager {
   // ============================================================================
 
   stopAll(): void {
-    this.stopBgm();
-    this.sfxBuffers.forEach(() => {}); // Sources auto-stop
-    this.dialogueQueue = [];
+    this.playingSources.forEach(source => {
+      try { source.stop(); } catch {}
+    });
+    this.playingSources.clear();
+    this.queue = [];
+    this.stopBGM();
   }
 
   dispose(): void {
@@ -260,48 +357,21 @@ export class AudioManager {
     return this.context;
   }
 
-  getVoiceBuffer(): AudioBuffer | null {
-    return this.voiceBuffer;
+  getCurrentTime(): number {
+    return this.context?.currentTime ?? 0;
   }
 
-  getQueuedDialogue(): DialogueQueueItem[] {
-    return [...this.dialogueQueue];
+  getQueuedCount(): number {
+    return this.queue.length;
+  }
+
+  getPlayingCount(): number {
+    return this.playingSources.size;
   }
 }
 
 // ============================================================================
-// ElevenLabs Alex Voice Helper
+// Singleton
 // ============================================================================
 
-export interface ElevenLabsVoiceSettings {
-  stability: number;
-  similarityBoost: number;
-  style: number;
-  useSpeakerBoost: boolean;
-  pitch: number; // 0.5 - 2.0
-  speed: number; // 0.5 - 2.0
-}
-
-export const ALEX_DEFAULT_SETTINGS: ElevenLabsVoiceSettings = {
-  stability: 0.3,
-  similarityBoost: 0.8,
-  style: 0.9,
-  useSpeakerBoost: true,
-  pitch: 1.4, // High pitch for that Roblox energy
-  speed: 1.15, // Slightly faster
-};
-
-export function generateElevenLabsUrl(text: string, settings: ElevenLabsVoiceSettings = ALEX_DEFAULT_SETTINGS): string {
-  // This would be used with ElevenLabs API to generate the MP3
-  // The actual API call happens offline; we just reference the pre-generated file
-  const params = new URLSearchParams({
-    text: encodeURIComponent(text),
-    voice_id: 'Alex',
-    model_id: 'eleven_multilingual_v2',
-    stability: settings.stability.toString(),
-    similarity_boost: settings.similarityBoost.toString(),
-    style: settings.style.toString(),
-    use_speaker_boost: settings.useSpeakerBoost.toString(),
-  });
-  return `https://api.elevenlabs.io/v1/text-to-speech/Alex?${params.toString()}`;
-}
+export const audioManager = new AudioManager();
