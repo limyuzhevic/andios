@@ -1,0 +1,103 @@
+{
+  "title": "POV: WHOLESOME FRIENDSHIP",
+  "durationSeconds": 35.83333333333333,
+  "beats": [
+    {
+      "phase": "start",
+      "description": "Two friends meet at spawn, plan an adventure",
+      "duration": 10.75
+    },
+    {
+      "phase": "climax",
+      "description": "One friend saves the other from a dangerous situation",
+      "duration": 17.916666666666664
+    },
+    {
+      "phase": "ending",
+      "description": "They sit on a hill watching sunset, promise to play tomorrow",
+      "duration": 7.166666666666666
+    }
+  ],
+  "dialogue": [
+    {
+      "characterId": "char_1",
+      "line": "Come with me!!",
+      "timestamp": 0.3333333333333333,
+      "emotion": "excited",
+      "audioCue": "alex_high_energy"
+    },
+    {
+      "characterId": "char_1",
+      "line": "I found a secret place!",
+      "timestamp": 2.833333333333333,
+      "emotion": "excited",
+      "audioCue": "alex_high_energy"
+    },
+    {
+      "characterId": "char_1",
+      "line": "Hey bestie! Wanna explore? uwu",
+      "timestamp": 5.666666666666666,
+      "emotion": "excited",
+      "audioCue": "alex_high_energy"
+    },
+    {
+      "characterId": "char_1",
+      "line": "*START PHASE*",
+      "timestamp": 10.25,
+      "emotion": "neutral"
+    },
+    {
+      "characterId": "char_2",
+      "line": "That was so close...",
+      "timestamp": 10.75,
+      "emotion": "surprised",
+      "audioCue": "alex_high_energy"
+    },
+    {
+      "characterId": "char_2",
+      "line": "W-wait for me!",
+      "timestamp": 20,
+      "emotion": "surprised",
+      "audioCue": "alex_high_energy"
+    },
+    {
+      "characterId": "char_1",
+      "line": "*CLIMAX PHASE*",
+      "timestamp": 28.166666666666664,
+      "emotion": "neutral"
+    },
+    {
+      "characterId": "char_1",
+      "line": "Same time tomowwow?",
+      "timestamp": 28.833333333333332,
+      "emotion": "uwu",
+      "audioCue": "alex_high_energy"
+    },
+    {
+      "characterId": "char_1",
+      "line": "Best friends forever!",
+      "timestamp": 32.416666666666664,
+      "emotion": "uwu",
+      "audioCue": "alex_high_energy"
+    }
+  ],
+  "searchQueries": [
+    "roblox random",
+    "roblox baseplate",
+    "roblox funny moments",
+    "roblox uwu"
+  ],
+  "seed": {
+    "theme": "random",
+    "characters": 2,
+    "setting": "baseplate",
+    "durationTarget": 45,
+    "tone": "wholesome",
+    "requiredElements": []
+  },
+  "templateId": "friendship_moment",
+  "metadata": {
+    "generatedAt": "2026-11-27T15:31:04.089Z",
+    "style": "comedic"
+  }
+}

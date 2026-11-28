@@ -1,0 +1,28 @@
+{
+  "id": "baseplate",
+  "type": "environment",
+  "name": "Classic Baseplate",
+  "geometry": {
+    "type": "BoxGeometry",
+    "args": [100, 1.2, 100],
+    "position": [0, -0.6, 0]
+  },
+  "material": "roblox_plastic",
+  "color": "#9e9e9e",
+  "grid": {
+    "enabled": true,
+    "cellSize": 4,
+    "color": "#757575",
+    "opacity": 0.4
+  },
+  "spawnLocation": {
+    "geometry": {
+      "type": "BoxGeometry",
+      "args": [12, 0.4, 12],
+      "position": [0, -0.2, 0]
+    },
+    "material": "roblox_plastic",
+    "color": "#ffeb3b",
+    "forceField": true
+  }
+}

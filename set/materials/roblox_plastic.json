@@ -1,0 +1,21 @@
+{
+  "id": "roblox_plastic",
+  "name": "Roblox Plastic",
+  "type": "MeshStandardMaterial",
+  "properties": {
+    "roughness": 1.0,
+    "metalness": 0.0,
+    "flatShading": true,
+    "color": "#ffffff",
+    "transparent": false,
+    "opacity": 1.0,
+    "depthWrite": true,
+    "depthTest": true,
+    "side": 2
+  },
+  "variants": {
+    "smooth": { "roughness": 0.7, "metalness": 0.1 },
+    "neon": { "roughness": 0.0, "metalness": 0.0, "emissive": "#ffffff", "emissiveIntensity": 1.5 },
+    "glass": { "roughness": 0.0, "metalness": 0.9, "transparent": true, "opacity": 0.3, "transmission": 0.9, "ior": 1.5 }
+  }
+}

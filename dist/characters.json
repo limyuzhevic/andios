@@ -1,0 +1,68 @@
+[
+  {
+    "id": "char_1",
+    "name": "Blox_1",
+    "bodyType": "R6",
+    "colors": {
+      "head": "#f5cdab",
+      "torso": "#ff8c00",
+      "leftArm": "#f5cdab",
+      "rightArm": "#f5cdab",
+      "leftLeg": "#00ffff",
+      "rightLeg": "#00ffff"
+    },
+    "accessories": [
+      {
+        "id": "face_uwu",
+        "type": "face"
+      },
+      {
+        "id": "hat_cap",
+        "type": "hat"
+      },
+      {
+        "id": "back_wings",
+        "type": "back"
+      }
+    ],
+    "position": [
+      4,
+      0,
+      0
+    ],
+    "rotation": [
+      0,
+      26.04498861002568,
+      0
+    ]
+  },
+  {
+    "id": "char_2",
+    "name": "Blox_2",
+    "bodyType": "R6",
+    "colors": {
+      "head": "#c4875a",
+      "torso": "#e01b24",
+      "leftArm": "#c4875a",
+      "rightArm": "#c4875a",
+      "leftLeg": "#ff8c00",
+      "rightLeg": "#ff8c00"
+    },
+    "accessories": [
+      {
+        "id": "face_uwu",
+        "type": "face"
+      }
+    ],
+    "position": [
+      2.4492935982947064e-16,
+      0,
+      4
+    ],
+    "rotation": [
+      0,
+      265.6950377671845,
+      0
+    ]
+  }
+]
