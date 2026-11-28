@@ -464,10 +464,31 @@ const FPS = 60;
 // ============================================================================
 let scene, camera, renderer, controls;
 let characterMeshes = new Map();
-let mixers = new Map();
+let characterControllers = new Map();
 let currentTime = 0;
 let isPlaying = false;
 let animationId = null;
+
+// Expose debug API for vicX frame capture
+const andiosDebug = {
+  scene: null,
+  camera: null,
+  renderer: null,
+  characters: new Map(),
+  currentTime: 0,
+  DURATION,
+  FPS,
+  play: () => { isPlaying = true; animate(); },
+  pause: () => { isPlaying = false; if (animationId) cancelAnimationFrame(animationId); },
+  stop: () => { isPlaying = false; if (animationId) cancelAnimationFrame(animationId); currentTime = 0; },
+  animate: () => animate(),
+  setTime: (t: number) => { currentTime = Math.max(0, Math.min(t, DURATION)); },
+  getProgress: () => currentTime / DURATION
+};
+
+if (typeof window !== 'undefined') {
+  window.andiosDebug = andiosDebug;
+}
 
 async function init() {
   // Renderer
@@ -523,17 +544,26 @@ async function init() {
   spawn.position.y = -0.25;
   scene.add(spawn);
 
-  // Create characters
+  // Create characters with proper R6 hierarchy
   CHARACTERS.forEach(charData => {
     const mesh = createCharacterMesh(charData);
     scene.add(mesh);
     characterMeshes.set(charData.id, mesh);
-    mixers.set(charData.id, new THREE.AnimationMixer(mesh));
+    
+    // Create AnimationMixer on the root group (torso is root in our hierarchy)
+    const mixer = new THREE.AnimationMixer(mesh);
+    characterControllers.set(charData.id, { mixer, mesh, animations: mesh.userData.animations });
   });
 
   // Resize handler
   window.addEventListener('resize', onResize);
   onResize();
+
+  // Update debug refs
+  andiosDebug.scene = scene;
+  andiosDebug.camera = camera;
+  andiosDebug.renderer = renderer;
+  characterMeshes.forEach((mesh, id) => andiosDebug.characters.set(id, mesh));
 
   // Start
   isPlaying = true;
@@ -562,59 +592,203 @@ function createCharacterMesh(data) {
     rightLeg: new THREE.MeshStandardMaterial({ color: data.colors.rightLeg, roughness: 0.9, metalness: 0.05, flatShading: true })
   };
 
+  // R6 Hierarchy: torso is root, everything attaches to torso with proper pivots
   const torso = new THREE.Mesh(new THREE.BoxGeometry(1, 1.2, 0.6), mats.torso);
+  torso.name = 'torso';
+  torso.castShadow = false;
+  torso.receiveShadow = false;
   group.add(torso);
 
+  // Head (pivot at bottom center of head)
   const head = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mats.head);
-  head.position.y = 1.1; head.name = 'head'; torso.add(head);
+  head.position.set(0, 1.1, 0);
+  head.name = 'head';
+  head.castShadow = false;
+  head.receiveShadow = false;
+  torso.add(head);
 
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.4), new THREE.MeshBasicMaterial({ color: 0xFFFFFF, transparent: true }));
-  face.position.set(0, 0.05, 0.501); face.name = 'face'; head.add(face);
+  // Face
+  const face = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.6, 0.4),
+    new THREE.MeshBasicMaterial({ color: 0xFFFFFF, transparent: true, depthWrite: false })
+  );
+  face.position.set(0, 0.05, 0.501);
+  face.name = 'face';
+  head.add(face);
 
+  // Left Arm (pivot at shoulder)
   const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.2, 0.4), mats.leftArm);
-  leftArm.position.set(-0.7, 0.4, 0); leftArm.name = 'leftArm'; torso.add(leftArm);
+  leftArm.position.set(-0.7, 0.4, 0);
+  leftArm.name = 'leftArm';
+  leftArm.castShadow = false;
+  leftArm.receiveShadow = false;
+  torso.add(leftArm);
 
+  // Right Arm
   const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.2, 0.4), mats.rightArm);
-  rightArm.position.set(0.7, 0.4, 0); rightArm.name = 'rightArm'; torso.add(rightArm);
+  rightArm.position.set(0.7, 0.4, 0);
+  rightArm.name = 'rightArm';
+  rightArm.castShadow = false;
+  rightArm.receiveShadow = false;
+  torso.add(rightArm);
 
+  // Left Leg (pivot at hip)
   const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.4, 0.4), mats.leftLeg);
-  leftLeg.position.set(-0.3, -0.7, 0); leftLeg.name = 'leftLeg'; torso.add(leftLeg);
+  leftLeg.position.set(-0.3, -0.7, 0);
+  leftLeg.name = 'leftLeg';
+  leftLeg.castShadow = false;
+  leftLeg.receiveShadow = false;
+  torso.add(leftLeg);
 
+  // Right Leg
   const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.4, 0.4), mats.rightLeg);
-  rightLeg.position.set(0.3, -0.7, 0); rightLeg.name = 'rightLeg'; torso.add(rightLeg);
+  rightLeg.position.set(0.3, -0.7, 0);
+  rightLeg.name = 'rightLeg';
+  rightLeg.castShadow = false;
+  rightLeg.receiveShadow = false;
+  torso.add(rightLeg);
 
   group.position.set(...data.position);
   group.rotation.y = THREE.MathUtils.degToRad(data.rotation[1]);
 
-  // Animations
-  group.userData.animations = createAnimations(group);
+  // Build animations using proper bone names (matching R6 hierarchy)
+  const animations = createR6Animations();
+  group.userData.animations = animations;
   group.userData.mixer = new THREE.AnimationMixer(group);
+  
   return group;
 }
 
-function createAnimations(group) {
+function createR6Animations() {
   const clips = {};
-  // Idle
+  
+  // IDLE - subtle breathing
   clips.idle = new THREE.AnimationClip('idle', 3, [
-    new THREE.QuaternionKeyframeTrack('torso.quaternion', [0, 1.5, 3], [0,0,0,1, 0.004,0,0,1, 0,0,0,1])
+    new THREE.QuaternionKeyframeTrack('torso.quaternion', [0, 1.5, 3], [0,0,0,1, 0.004,0,0,1, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('head.quaternion', [0, 1.5, 3], [0,0,0,1, -0.009,0.017,0,1, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('leftArm.quaternion', [0, 1.5, 3], [0,0,0,1, -0.017,0,-0.026,1, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 1.5, 3], [0,0,0,1, -0.017,0,0.026,1, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('leftLeg.quaternion', [0, 3], [0,0,0,1, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('rightLeg.quaternion', [0, 3], [0,0,0,1, 0,0,0,1])
   ]);
-  // Walk
+
+  // WALK - 60 FPS smooth
   clips.walk = new THREE.AnimationClip('walk', 0.8, [
     new THREE.QuaternionKeyframeTrack('leftLeg.quaternion', [0, 0.4, 0.8], [0,0,0,1, 0.38,0,0,0.92, 0,0,0,1]),
     new THREE.QuaternionKeyframeTrack('rightLeg.quaternion', [0, 0.4, 0.8], [0,0,0,1, -0.38,0,0,0.92, 0,0,0,1]),
     new THREE.QuaternionKeyframeTrack('leftArm.quaternion', [0, 0.4, 0.8], [0,0,0,1, -0.38,0,0,0.92, 0,0,0,1]),
-    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.4, 0.8], [0,0,0,1, 0.38,0,0,0.92, 0,0,0,1])
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.4, 0.8], [0,0,0,1, 0.38,0,0,0.92, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('torso.quaternion', [0, 0.4, 0.8], [0,0,0,1, 0.009,0,0,1, 0,0,0,1])
   ]);
-  // Wave
+
+  // RUN - faster walk
+  clips.run = new THREE.AnimationClip('run', 0.5, [
+    new THREE.QuaternionKeyframeTrack('leftLeg.quaternion', [0, 0.25, 0.5], [0,0,0,1, 0.56,0,0,0.83, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('rightLeg.quaternion', [0, 0.25, 0.5], [0,0,0,1, -0.56,0,0,0.83, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('leftArm.quaternion', [0, 0.25, 0.5], [0,0,0,1, -0.56,0,0,0.83, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.25, 0.5], [0,0,0,1, 0.56,0,0,0.83, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('torso.quaternion', [0, 0.25, 0.5], [0,0,0,1, 0.017,0,0,1, 0,0,0,1])
+  ]);
+
+  // JUMP
+  clips.jump = new THREE.AnimationClip('jump', 1.2, [
+    new THREE.QuaternionKeyframeTrack('leftLeg.quaternion', [0, 0.2, 0.6, 1.0, 1.2], [0,0,0,1, -0.26,0,0,0.97, -1.05,0,0,0.5, -0.52,0,0,0.85, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('rightLeg.quaternion', [0, 0.2, 0.6, 1.0, 1.2], [0,0,0,1, -0.26,0,0,0.97, -1.05,0,0,0.5, -0.52,0,0,0.85, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('leftArm.quaternion', [0, 0.2, 0.6, 1.0, 1.2], [0,0,0,1, 0.79,0,0,0.61, 1.57,0,0,0, 0.52,0,0,0.85, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.2, 0.6, 1.0, 1.2], [0,0,0,1, 0.79,0,0,0.61, 1.57,0,0,0, 0.52,0,0,0.85, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('torso.quaternion', [0, 0.2, 0.6, 1.0, 1.2], [0,0,0,1, -0.09,0,0,0.99, -0.17,0,0,0.98, -0.09,0,0,0.99, 0,0,0,1])
+  ]);
+
+  // WAVE
   clips.wave = new THREE.AnimationClip('wave', 1.5, [
-    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.2, 0.4, 0.6, 0.8, 1.5], [0,0,0,1, 0.64,0,0.22,0.73, 0.64,0,-0.22,0.73, 0.64,0,0.22,0.73, 0.64,0,-0.22,0.73, 0,0,0,1])
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.5], [0,0,0,1, 0.64,0,0.22,0.73, 0.64,0,-0.22,0.73, 0.64,0,0.22,0.73, 0.64,0,-0.22,0.73, 0.64,0,0.22,0.73, 0,0,0,1])
   ]);
-  // UwU pose
+
+  // UWU POSE
   clips.uwu_pose = new THREE.AnimationClip('uwu_pose', 1.5, [
-    new THREE.QuaternionKeyframeTrack('leftArm.quaternion', [0, 0.5, 1.5], [0,0,-0.13,0.99, 0.34,0,-0.34,0.88, 0,0,-0.13,0.99]),
-    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.5, 1.5], [0,0,0.13,0.99, 0.34,0,0.34,0.88, 0,0,0.13,0.99]),
-    new THREE.QuaternionKeyframeTrack('head.quaternion', [0, 0.5, 1.5], [0,0,0,1, -0.09,0.04,0,0.99, 0,0,0,1])
+    new THREE.QuaternionKeyframeTrack('leftArm.quaternion', [0, 0.5, 1.0, 1.5], [0,0,-0.13,0.99, 0.34,0,-0.34,0.88, 0.34,0,-0.26,0.9, 0,0,-0.13,0.99]),
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.5, 1.0, 1.5], [0,0,0.13,0.99, 0.34,0,0.34,0.88, 0.34,0,0.26,0.9, 0,0,0.13,0.99]),
+    new THREE.QuaternionKeyframeTrack('head.quaternion', [0, 0.5, 1.0, 1.5], [0,0,0,1, -0.09,0.04,0,0.99, -0.04,-0.04,0,0.99, 0,0,0,1])
   ]);
+
+  // EXCITED JUMP
+  clips.excited_jump = new THREE.AnimationClip('excited_jump', 1, [
+    new THREE.QuaternionKeyframeTrack('leftLeg.quaternion', [0, 0.15, 0.4, 0.7, 1.0], [0,0,0,1, -0.35,0,0,0.94, -1.39,0,0,0.34, -0.52,0,0,0.85, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('rightLeg.quaternion', [0, 0.15, 0.4, 0.7, 1.0], [0,0,0,1, -0.35,0,0,0.94, -1.39,0,0,0.34, -0.52,0,0,0.85, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('leftArm.quaternion', [0, 0.15, 0.4, 0.7, 1.0], [0,0,0,1, 1.22,0,-0.35,0.63, 0.87,0,-0.17,0.71, 0.35,0,-0.17,0.93, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.15, 0.4, 0.7, 1.0], [0,0,0,1, 1.22,0,0.35,0.63, 0.87,0,0.17,0.71, 0.35,0,0.17,0.93, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('torso.quaternion', [0, 0.15, 0.4, 0.7, 1.0], [0,0,0,1, -0.09,0,0,0.99, -0.17,0,0,0.98, -0.09,0,0,0.99, 0,0,0,1])
+  ]);
+
+  // SAD SLUMP
+  clips.sad_slump = new THREE.AnimationClip('sad_slump', 2, [
+    new THREE.QuaternionKeyframeTrack('torso.quaternion', [0, 0.5, 1.5, 2.0], [0,0,0,1, 0.09,0,0,0.99, 0.17,0,0,0.98, 0.17,0,0,0.98]),
+    new THREE.QuaternionKeyframeTrack('head.quaternion', [0, 0.5, 1.5, 2.0], [0,0,0,1, -0.13,0,0,0.99, -0.22,0,0,0.97, -0.22,0,0,0.97]),
+    new THREE.QuaternionKeyframeTrack('leftArm.quaternion', [0, 0.5, 1.5, 2.0], [0,0,0,1, 0.04,0,-0.04,0.99, 0.04,0,-0.04,0.99, 0.04,0,-0.04,0.99]),
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.5, 1.5, 2.0], [0,0,0,1, 0.04,0,0.04,0.99, 0.04,0,0.04,0.99, 0.04,0,0.04,0.99])
+  ]);
+
+  // POINT
+  clips.point = new THREE.AnimationClip('point', 1, [
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.2, 0.8, 1.0], [0,0,0,1, 1.57,0,0,0, 1.57,0,0,0, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('head.quaternion', [0, 0.2, 1.0], [0,0,0,1, 0, -0.35, 0, 0.94, 0,0,0,1])
+  ]);
+
+  // CELEBRATE
+  clips.celebrate = new THREE.AnimationClip('celebrate', 2, [
+    new THREE.QuaternionKeyframeTrack('torso.quaternion', [0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0], 
+      [0,0,0,1, 0,0.26,0,0.97, 0,-0.26,0,0.97, 0,0.26,0,0.97, 0,-0.26,0,0.97, 0,0.26,0,0.97, 0,-0.26,0,0.97, 0,0.26,0,0.97, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('leftArm.quaternion', [0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0],
+      [0,0,0,1, 0.71,0,-0.71,0, 0.71,0,0.71,0, 0.71,0,-0.71,0, 0.71,0,0.71,0, 0.71,0,-0.71,0, 0.71,0,0.71,0, 0.71,0,-0.71,0, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0],
+      [0,0,0,1, 0.71,0,0.71,0, 0.71,0,-0.71,0, 0.71,0,0.71,0, 0.71,0,-0.71,0, 0.71,0,0.71,0, 0.71,0,-0.71,0, 0.71,0,0.71,0, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('head.quaternion', [0, 0.5, 1.0, 1.5, 2.0],
+      [0,0,0,1, 0.09,0.17,0,0.98, 0,-0.17,0,0.98, 0.09,0.17,0,0.98, 0,0,0,1])
+  ]);
+
+  // CONFUSED
+  clips.confused = new THREE.AnimationClip('confused', 1.5, [
+    new THREE.QuaternionKeyframeTrack('head.quaternion', [0, 0.3, 0.6, 0.9, 1.5], [0,0,0,1, 0,0,0.13,0.99, 0,0,-0.13,0.99, 0.09,0,0,0.99, 0,0,0,1])
+  ]);
+
+  // ANGRY
+  clips.angry = new THREE.AnimationClip('angry', 1, [
+    new THREE.QuaternionKeyframeTrack('torso.quaternion', [0, 0.2, 0.5, 1.0], [0,0,0,1, -0.04,0,0,0.99, 0,0,0,1, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('leftArm.quaternion', [0, 0.2, 0.5, 1.0], [0,0,0,1, 0.52,0,-0.52,0.67, 0,0,-0.17,0.98, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.2, 0.5, 1.0], [0,0,0,1, 0.52,0,0.52,0.67, 0,0,0.17,0.98, 0,0,0,1])
+  ]);
+
+  // LAUGH
+  clips.laugh = new THREE.AnimationClip('laugh', 2, [
+    new THREE.QuaternionKeyframeTrack('torso.quaternion', [0, 0.3, 0.6, 1.0, 2.0], [0,0,0,1, -0.14,0,0,0.99, 0,0,0,1, -0.09,0,0,0.99, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('head.quaternion', [0, 0.3, 0.6, 1.0, 2.0], [0,0,0,1, 0.17,0.09,0,0.98, 0,-0.09,0,0.99, 0.04,0,0,0.99, 0,0,0,1])
+  ]);
+
+  // FALL
+  clips.fall = new THREE.AnimationClip('fall', 2, [
+    new THREE.QuaternionKeyframeTrack('leftArm.quaternion', [0, 0.5, 1.0, 2.0], [0,0,-1.57,0, -0.79,0,-1.57,0, -0.79,0,-1.57,0, 0,0,-1.57,0]),
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.5, 1.0, 2.0], [0,0,1.57,0, 0.79,0,1.57,0, 0.79,0,1.57,0, 0,0,1.57,0]),
+    new THREE.QuaternionKeyframeTrack('leftLeg.quaternion', [0, 0.5, 1.0, 2.0], [0,0,0,1, 0.79,0,0,0.61, 0.79,0,0,0.61, 0.79,0,0,0.61]),
+    new THREE.QuaternionKeyframeTrack('rightLeg.quaternion', [0, 0.5, 1.0, 2.0], [0,0,0,1, 0.79,0,0,0.61, 0.79,0,0,0.61, 0.79,0,0,0.61]),
+    new THREE.QuaternionKeyframeTrack('torso.quaternion', [0, 1.0, 2.0], [0,0,0,1, 1.57,0,0,0, 1.57,0,0,0])
+  ]);
+
+  // DANCE
+  clips.dance = new THREE.AnimationClip('dance', 2, [
+    new THREE.QuaternionKeyframeTrack('torso.quaternion', [0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0],
+      [0,0,0,1, 0,0.26,0,0.97, 0,-0.26,0,0.97, 0,0.26,0,0.97, 0,-0.26,0,0.97, 0,0.26,0,0.97, 0,-0.26,0,0.97, 0,0.26,0,0.97, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('leftArm.quaternion', [0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0],
+      [0,0,0,1, 0.71,0,-0.71,0, 0.71,0,0.71,0, 0.71,0,-0.71,0, 0.71,0,0.71,0, 0.71,0,-0.71,0, 0.71,0,0.71,0, 0.71,0,-0.71,0, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0],
+      [0,0,0,1, 0.71,0,0.71,0, 0.71,0,-0.71,0, 0.71,0,0.71,0, 0.71,0,-0.71,0, 0.71,0,0.71,0, 0.71,0,-0.71,0, 0.71,0,0.71,0, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('leftLeg.quaternion', [0, 0.5, 1.0, 1.5, 2.0],
+      [0,0,0,1, 0.35,0,0,0.94, 0,0,0,1, 0.35,0,0,0.94, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('rightLeg.quaternion', [0, 0.5, 1.0, 1.5, 2.0],
+      [0,0,0,1, 0.35,0,0,0.94, 0,0,0,1, 0.35,0,0,0.94, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('head.quaternion', [0, 0.5, 1.0, 1.5, 2.0],
+      [0,0,0,1, 0.04,0.17,0,0.98, 0,-0.17,0,0.98, 0.04,0.17,0,0.98, 0,0,0,1])
+  ]);
+
   return clips;
 }
 
@@ -625,10 +799,15 @@ function animate() {
   const delta = 1 / FPS;
   currentTime += delta;
 
-  // Update mixers
-  mixers.forEach(mixer => mixer.update(delta));
+  // Update andiosDebug
+  andiosDebug.currentTime = currentTime;
 
-  // Process timeline
+  // Update all character controllers
+  characterControllers.forEach(({ mixer }) => {
+    mixer.update(delta);
+  });
+
+  // Process timeline events
   TIMELINE.events.forEach(event => {
     if (Math.abs(event.time - currentTime) < 1/FPS) handleEvent(event);
   });
@@ -642,9 +821,9 @@ function animate() {
 function handleEvent(event) {
   switch (event.type) {
     case 'animation':
-      const mesh = characterMeshes.get(event.payload.characterId);
-      if (mesh && mesh.userData.animations[event.payload.clipName]) {
-        const action = mesh.userData.mixer.clipAction(mesh.userData.animations[event.payload.clipName]);
+      const controller = characterControllers.get(event.payload.characterId);
+      if (controller && controller.animations[event.payload.clipName]) {
+        const action = controller.mixer.clipAction(controller.animations[event.payload.clipName]);
         action.reset().play();
       }
       break;
@@ -654,9 +833,12 @@ function handleEvent(event) {
   }
 }
 
-function stop() { isPlaying = false; if (animationId) cancelAnimationFrame(animationId); }
+function stop() { 
+  isPlaying = false; 
+  if (animationId) cancelAnimationFrame(animationId); 
+}
 
-export { init, animate, stop, scene, camera, renderer, currentTime, DURATION, FPS };
+export { init, animate, stop, scene, camera, renderer, currentTime, DURATION, FPS, andiosDebug };
 
 if (typeof window !== 'undefined') {
   init().catch(console.error);
@@ -671,6 +853,16 @@ if (typeof window !== 'undefined') {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>andios v2 Preview - ${new Date().toISOString()}</title>
+  <!-- Import map for Three.js module resolution -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.165.0/build/three.module.js",
+      "three/": "https://unpkg.com/three@0.165.0/",
+      "three/examples/jsm/controls/OrbitControls.js": "https://unpkg.com/three@0.165.0/examples/jsm/controls/OrbitControls.js"
+    }
+  }
+  </script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { background: #0d0d1a; color: #f0f0f0; font-family: monospace; min-height: 100vh; overflow: hidden; }

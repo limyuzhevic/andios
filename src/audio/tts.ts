@@ -406,7 +406,7 @@ export class TTSManager {
         break;
       case 'none':
       default:
-        // Generate silent audio for testing
+        console.warn('[TTS] No TTS engine available (run `npm run setup:tts` to install Piper). Generating silent audio.');
         result = await this.generateSilentAudio(options);
         break;
     }
