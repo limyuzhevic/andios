@@ -1,17 +1,24 @@
 /**
- * andios — Main Entry Point
- * Pipeline: Story → Characters → Animation → Export
+ * andios v2 — Main Entry Point
+ * Complete pipeline: Story → Characters → Animation → Audio → Export
  */
 
 import * as fs from 'fs/promises';
+import * as fssync from 'fs';
 import * as path from 'path';
-import { generateStory } from './story/generate.js';
-import { createCharacter, createCharacters } from './character/factory.js';
-import { generateCharacterColors } from './utils/roblox.js';
-import { AnimationBuilder } from './animation/builder.js';
-import { AnimationExporter, exportAnimation } from './animation/exporter.js';
-import { AssetLoader, LoadedAssets } from './assets/loader.js';
-import type { Story, Character, GenerationManifest, CharacterColors, BodyType, StorySeed } from './types.js';
+import { configManager } from './core/config.js';
+import { storyGenerator } from './generation/story.js';
+import type { StorySeed } from './generation/story.js';
+import { createCharacter, createCharacters } from './generation/character.js';
+import type { CharacterInstance } from './generation/character.js';
+import { AnimationController, TimelinePlayer } from './rendering/animation.js';
+import type { TimelinePlayerCallbacks } from './rendering/animation.js';
+import { AudioManager } from './audio/manager.js';
+import { ttsManager } from './audio/tts.js';
+import type {
+  Story, Character, GenerationManifest, CharacterColors, BodyType,
+  AnimationTimeline, TimelineEvent, AnimationClipName, AudioTrack
+} from './types';
 
 // ============================================================================
 // Configuration
@@ -23,14 +30,18 @@ export interface AndiosConfig {
   defaultDuration: number;
   defaultFps: number;
   defaultBodyType: BodyType;
+  enableTTS: boolean;
+  enablePreview: boolean;
 }
 
 export const DEFAULT_CONFIG: AndiosConfig = {
-  outputDir: './dist',
+  outputDir: './output',
   setDir: './set',
   defaultDuration: 45,
-  defaultFps: 12,
+  defaultFps: 60,
   defaultBodyType: 'R6',
+  enableTTS: true,
+  enablePreview: true
 };
 
 // ============================================================================
@@ -39,59 +50,84 @@ export const DEFAULT_CONFIG: AndiosConfig = {
 
 export class AndiosPipeline {
   private config: AndiosConfig;
-  private assets: LoadedAssets | null = null;
+  private assets: any = null;
 
   constructor(config: Partial<AndiosConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
   }
 
   // ---------------------------------------------------------------------------
-  // Asset Loading
-  // ---------------------------------------------------------------------------
+  // Main Pipeline
+  // ============================================================================
 
-  async loadAssets(): Promise<LoadedAssets> {
-    const loader = new AssetLoader(this.config.setDir);
-    this.assets = await loader.loadAll();
-    return this.assets;
-  }
+  async run(seed: StorySeed = {}): Promise<GenerationManifest> {
+    console.log('[andios] 🚀 Starting pipeline v2...');
+    const startTime = Date.now();
 
-  // ---------------------------------------------------------------------------
-  // Story Generation
-  // ---------------------------------------------------------------------------
+    // Load config
+    await configManager.load();
+    const cfg = configManager.get();
 
-  generateStory(seed: StorySeed = {}): Story {
-    const fullSeed: StorySeed = {
-      durationTarget: seed.durationTarget ?? this.config.defaultDuration,
-      theme: seed.theme,
-      characters: seed.characters,
-      setting: seed.setting,
-      tone: seed.tone,
-      requiredElements: seed.requiredElements,
-    };
-    return generateStory(fullSeed);
+    // 1. Generate Story
+    console.log('[andios] 📖 Generating story...');
+    const story = await storyGenerator.generate(seed);
+    console.log(`[andios]   Title: "${story.title}" (${story.durationSeconds.toFixed(1)}s, ${story.metadata.fps} FPS)`);
+
+    // 2. Create Characters
+    console.log('[andios] 🎭 Creating characters...');
+    const characters = this.generateCharacters(story);
+    console.log(`[andios]   Created ${characters.length} characters`);
+
+    // 3. Build Animation Timeline
+    console.log('[andios] 🎬 Building animation timeline...');
+    const timeline = this.buildTimeline(story, characters);
+    console.log(`[andios]   Timeline: ${timeline.events.length} events, ${timeline.audioTracks.length} audio tracks`);
+
+    // 4. Generate TTS Audio (if enabled)
+    let audioResults = new Map<string, any>();
+    if (this.config.enableTTS && cfg?.audio?.tts?.engine !== 'none') {
+      console.log('[andios] 🎙️ Generating TTS audio...');
+      await ttsManager.initialize();
+      audioResults = await ttsManager.synthesizeForStory(story.dialogue);
+      console.log(`[andios]   Generated ${audioResults.size} audio clips`);
+    }
+
+    // 5. Export Everything
+    console.log('[andios] 💾 Exporting to', this.config.outputDir);
+    const manifest = await this.exportAll(story, characters, timeline, audioResults);
+
+    const elapsed = (Date.now() - startTime) / 1000;
+    console.log(`[andios] ✅ Done in ${elapsed.toFixed(1)}s!`);
+    console.log(`[andios] 📁 Output: ${this.config.outputDir}`);
+    console.log(`[andios] 📄 Manifest: ${path.join(this.config.outputDir, 'manifest.json')}`);
+
+    return manifest;
   }
 
   // ---------------------------------------------------------------------------
   // Character Generation
-  // ---------------------------------------------------------------------------
+  // ============================================================================
 
-  generateCharacters(story: Story, count?: number): Character[] {
-    const numChars = count ?? story.dialogue.length > 0
-      ? new Set(story.dialogue.map(d => d.characterId)).size
-      : 2;
+  private generateCharacters(story: Story): Character[] {
+    const numChars = Math.min(
+      story.dialogue.length > 0 
+        ? new Set(story.dialogue.map(d => d.characterId)).size 
+        : 2,
+      4
+    );
 
     const characters: Character[] = [];
     const usedIds = new Set<string>();
 
-    // Create characters from dialogue
-    story.dialogue.forEach(line => {
+    // Create from dialogue
+    story.dialogue.forEach((line: any) => {
       if (!usedIds.has(line.characterId)) {
         characters.push(this.createCharacterFromDialogue(line.characterId, line.emotion, characters.length));
         usedIds.add(line.characterId);
       }
     });
 
-    // Fill remaining slots
+    // Fill remaining
     while (characters.length < numChars) {
       const id = `char_${characters.length + 1}`;
       if (!usedIds.has(id)) {
@@ -103,88 +139,574 @@ export class AndiosPipeline {
     return characters;
   }
 
-  private createCharacterFromDialogue(id: string, emotion: 'uwu' | 'excited' | 'neutral' | 'sad' | 'angry' | 'surprised', existingCount: number): Character {
-    const colors = generateCharacterColors(this.config.defaultBodyType, 'coordinated');
-    const names = ['Blocky', 'Stud', 'Blox', 'Robby', 'Noob', 'Pro', 'Guest', 'Admin'];
-    const name = names[Math.floor(Math.random() * names.length)] + '_' + id.slice(-1);
-
+  private createCharacterFromDialogue(id: string, emotion: string, index: number): Character {
+    const names = ['Blocky', 'StudMaster', 'BloxPro', 'Robloxian', 'NoobSlayer', 'ParkourKing', 'BuildGod', 'ObbyLegend'];
+    const name = `${names[Math.floor(Math.random() * names.length)]}_${id.slice(-1)}`;
+    
+    // Generate colors based on emotion
+    const colors = this.generateColorsForEmotion(emotion);
+    
     return {
       id,
       name,
       bodyType: this.config.defaultBodyType,
       colors,
-      accessories: this.getRandomAccessories(emotion),
-      position: this.getSpawnPosition(existingCount),
+      accessories: this.getAccessoriesForEmotion(emotion),
+      position: this.getSpawnPosition(index),
       rotation: [0, Math.random() * 360, 0],
+      scale: 1,
+      personality: {
+        energy: emotion === 'excited' ? 0.9 : emotion === 'sad' ? 0.3 : 0.6,
+        expressiveness: emotion === 'uwu' ? 0.9 : 0.5,
+        speed: emotion === 'angry' ? 1.2 : 1.0,
+        quirkiness: emotion === 'uwu' ? 0.8 : 0.4
+      }
     };
   }
 
-  private getRandomAccessories(emotion: string): Array<{ id: string; type: 'hat' | 'face' | 'back' | 'waist' | 'shoulder' }> {
-    const accessories: Array<{ id: string; type: 'hat' | 'face' | 'back' | 'waist' | 'shoulder' }> = [];
+  private generateColorsForEmotion(emotion: string): CharacterColors {
+    const cfg = configManager.get();
+    const skinTones = cfg?.character?.colors?.skinTones || ['#F5CDAB', '#E0A87A', '#C4875A'];
+    const bright = cfg?.character?.colors?.brightPalette || ['#E01B24', '#0066CC', '#FDFD00', '#00A800', '#FF8C00'];
+    
+    const skin = skinTones[Math.floor(Math.random() * skinTones.length)];
+    const primary = bright[Math.floor(Math.random() * bright.length)];
+    const secondary = bright[Math.floor(Math.random() * bright.length)];
 
-    // Always add face
-    accessories.push({ id: 'face_uwu', type: 'face' });
-
-    // Random hat (30% chance)
-    if (Math.random() < 0.3) {
-      accessories.push({ id: 'hat_cap', type: 'hat' });
+    // Emotion-based color tweaks
+    if (emotion === 'sad') {
+      return { head: skin, torso: '#4A4A6A', leftArm: skin, rightArm: skin, leftLeg: '#3A3A5A', rightLeg: '#3A3A5A' };
+    }
+    if (emotion === 'angry') {
+      return { head: skin, torso: '#E01B24', leftArm: skin, rightArm: skin, leftLeg: '#8B0000', rightLeg: '#8B0000' };
+    }
+    if (emotion === 'uwu') {
+      return { head: skin, torso: '#FF69B4', leftArm: skin, rightArm: skin, leftLeg: '#FFB6C1', rightLeg: '#FFB6C1' };
     }
 
-    // Emotion-based back accessory
-    if (emotion === 'excited' && Math.random() < 0.4) {
-      accessories.push({ id: 'back_wings', type: 'back' });
-    }
+    return { head: skin, torso: primary, leftArm: skin, rightArm: skin, leftLeg: secondary, rightLeg: secondary };
+  }
 
+  private getAccessoriesForEmotion(emotion: string): any[] {
+    const accessories = [{ id: 'face_uwu', type: 'face' }];
+    
+    if (Math.random() < 0.4) accessories.push({ id: 'hat_cap', type: 'hat' });
+    if (emotion === 'excited' && Math.random() < 0.5) accessories.push({ id: 'back_wings', type: 'back' });
+    if (emotion === 'uwu' && Math.random() < 0.4) accessories.push({ id: 'hair_messy', type: 'hair' });
+    if (emotion === 'angry' && Math.random() < 0.3) accessories.push({ id: 'face_angry', type: 'face' });
+    
     return accessories;
   }
 
   private getSpawnPosition(index: number): [number, number, number] {
-    const radius = 4;
-    const angle = (index * 2 * Math.PI) / 4;
-    return [
-      Math.cos(angle) * radius,
-      0,
-      Math.sin(angle) * radius,
-    ];
+    const radius = 5;
+    const angle = (index * Math.PI * 2) / 4;
+    return [Math.cos(angle) * radius, 0, Math.sin(angle) * radius];
   }
 
   // ---------------------------------------------------------------------------
-  // Full Pipeline Execution
-  // ---------------------------------------------------------------------------
+  // Timeline Building
+  // ============================================================================
 
-  async run(seed: StorySeed = {}): Promise<GenerationManifest> {
-    console.log('[andios] Starting pipeline...');
+  private buildTimeline(story: Story, characters: Character[]): AnimationTimeline {
+    const events: TimelineEvent[] = [];
+    const audioTracks: AudioTrack[] = [];
 
-    // 1. Load assets
-    console.log('[andios] Loading assets from', this.config.setDir);
-    await this.loadAssets();
+    let beatTime = 0;
 
-    // 2. Generate story
-    console.log('[andios] Generating story...');
-    const story = this.generateStory(seed);
-    console.log(`[andios] Story: "${story.title}" (${story.durationSeconds}s)`);
+    // Beat-based animations
+    story.beats.forEach((beat: any, beatIndex: number) => {
+      characters.forEach((char: Character, charIndex: number) => {
+        const clipName = this.beatToAnimation(beat.phase, charIndex);
+        events.push({
+          time: beatTime + 0.3,
+          type: 'animation',
+          payload: { characterId: char.id, clipName }
+        });
 
-    // 3. Generate characters
-    console.log('[andios] Creating characters...');
-    const characters = this.generateCharacters(story);
-    console.log(`[andios] Created ${characters.length} characters`);
+        // Stagger slightly
+        if (charIndex > 0) {
+          events.push({
+            time: beatTime + 0.3 + charIndex * 0.1,
+            type: 'animation',
+            payload: { characterId: char.id, clipName }
+          });
+        }
+      });
 
-    // 4. Build animation
-    console.log('[andios] Building animation...');
-    const builder = new AnimationBuilder(story, characters, this.assets!);
-    await builder.build();
+      // Camera action per beat
+      if (beat.camera) {
+        events.push({
+          time: beatTime,
+          type: 'camera',
+          payload: { 
+            cameraTarget: [0, 3, 0], 
+            customData: beat.camera 
+          }
+        });
+      }
 
-    // 5. Export
-    console.log('[andios] Exporting to', this.config.outputDir);
-    const manifest = await exportAnimation({
-      outputDir: this.config.outputDir,
-      story,
-      characters,
-      assets: this.assets!,
+      beatTime += beat.duration;
     });
 
-    console.log('[andios] Done! Manifest:', manifest);
+    // Dialogue events
+    story.dialogue.forEach((line: any, index: number) => {
+      events.push({
+        time: line.timestamp,
+        type: 'dialogue',
+        payload: { characterId: line.characterId, dialogueIndex: index }
+      });
+
+      events.push({
+        time: line.timestamp,
+        type: 'expression',
+        payload: { characterId: line.characterId, emotion: line.emotion }
+      });
+
+      // Audio track
+      if (line.audioCue) {
+        audioTracks.push({
+          id: `audio_${line.id}`,
+          type: line.audioCue === 'tts_main' ? 'tts' : 'sfx',
+          characterId: line.characterId,
+          startTime: line.timestamp,
+          duration: 2, // Estimated
+          text: line.line,
+          volume: 1.0,
+          loop: false
+        });
+      }
+    });
+
+    // SFX events
+    story.dialogue.forEach((line: any) => {
+      if (line.audioCue && line.audioCue !== 'alex_high_energy' && line.audioCue !== 'tts_main') {
+        events.push({
+          time: line.timestamp,
+          type: 'sfx',
+          payload: { sfxId: line.audioCue }
+        });
+      }
+    });
+
+    // Sort events
+    events.sort((a, b) => a.time - b.time);
+
+    return {
+      id: `timeline_${Date.now()}`,
+      duration: story.durationSeconds,
+      fps: story.metadata.fps || 60,
+      events,
+      characters,
+      audioTracks
+    };
+  }
+
+  private beatToAnimation(phase: string, charIndex: number): AnimationClipName {
+    const animations: Record<string, AnimationClipName[]> = {
+      start: ['wave', 'celebrate', 'point'],
+      climax: ['excited_jump', 'dance', 'angry', 'celebrate'],
+      ending: ['uwu_pose', 'celebrate', 'laugh', 'idle']
+    };
+    const options = animations[phase] || ['idle'];
+    return options[charIndex % options.length];
+  }
+
+  // ---------------------------------------------------------------------------
+  // Export
+  // ============================================================================
+
+  private async exportAll(
+    story: Story,
+    characters: Character[],
+    timeline: AnimationTimeline,
+    audioResults: Map<string, any>
+  ): Promise<GenerationManifest> {
+    const outputDir = this.config.outputDir;
+    await fs.mkdir(outputDir, { recursive: true });
+    await fs.mkdir(path.join(outputDir, 'audio'), { recursive: true });
+
+    // Export story.json
+    await fs.writeFile(
+      path.join(outputDir, 'story.json'),
+      JSON.stringify(story, null, 2)
+    );
+
+    // Export characters.json
+    await fs.writeFile(
+      path.join(outputDir, 'characters.json'),
+      JSON.stringify(characters, null, 2)
+    );
+
+    // Export timeline.json
+    await fs.writeFile(
+      path.join(outputDir, 'timeline.json'),
+      JSON.stringify(timeline, null, 2)
+    );
+
+    // Export animation.js (runnable code)
+    const animationCode = this.generateAnimationCode(story, characters, timeline);
+    await fs.writeFile(
+      path.join(outputDir, 'animation.js'),
+      animationCode
+    );
+
+    // Export preview.html
+    const previewHtml = this.generatePreviewHtml();
+    await fs.writeFile(
+      path.join(outputDir, 'preview.html'),
+      previewHtml
+    );
+
+    // Export audio manifest
+    const audioManifest = this.generateAudioManifest(story, audioResults);
+    await fs.writeFile(
+      path.join(outputDir, 'audio', 'manifest.json'),
+      JSON.stringify(audioManifest, null, 2)
+    );
+
+    // Generate manifest
+    const manifest: GenerationManifest = {
+      id: `gen_${Date.now()}`,
+      story: 'story.json',
+      characters: 'characters.json',
+      animation: 'animation.js',
+      timeline: 'timeline.json',
+      audio: Array.from(audioResults.keys()).map(k => `audio/${k}.wav`),
+      assets: this.collectAssetPaths(),
+      duration: story.durationSeconds,
+      fps: story.metadata.fps || 60,
+      generatedAt: new Date().toISOString(),
+      config: {
+        pipeline: { targetFps: 60, maxDuration: 60, quality: 'high', shadows: false, bloom: false, antialias: true },
+        rendering: { width: 1920, height: 1080, pixelRatio: 1, backgroundColor: '#87CEEB', camera: { type: 'orthographic', fov: 50, near: 0.1, far: 1000, position: [0, 15, 30], target: [0, 3, 0] }, lighting: { ambient: { color: '#FFFFFF', intensity: 0.7 }, directional: { color: '#FFFFFF', intensity: 0.5, position: [50, 100, 50] }, hemisphere: { skyColor: '#87CEEB', groundColor: '#9E9E9E', intensity: 0.3 } } },
+        character: { defaultBodyType: 'R6', style: 'blocky', material: { type: 'MeshStandardMaterial', roughness: 0.9, metalness: 0.05, flatShading: true }, colors: { skinTones: ['#F5CDAB'], brightPalette: ['#E01B24'], darkPalette: ['#0D0D0D'] } },
+        animation: { defaultFps: 60, interpolation: 'linear', keyframeQuantization: false, emoteLibrary: [] },
+        audio: { tts: { engine: 'piper', voice: 'en_US-lessac-medium', speed: 1.15, pitch: 1.1, energy: 1.2, sampleRate: 22050 }, sfx: { enabled: true, volume: 0.7 }, bgm: { enabled: true, volume: 0.2 }, masterVolume: 1.0 },
+        story: { templates: [], uwuIntensity: 0.3, memeMode: false },
+        output: { directory: './output', formats: ['json', 'js', 'html'], generatePreview: true, generateManifest: true },
+        preview: { enabled: true, port: 3456, autoOpen: false, headless: false },
+        performance: { maxCharacters: 4, maxKeyframesPerClip: 200, textureSize: 256, geometryDetail: 'low' }
+      }
+    };
+
+    await fs.writeFile(
+      path.join(outputDir, 'manifest.json'),
+      JSON.stringify(manifest, null, 2)
+    );
+
     return manifest;
+  }
+
+  private collectAssetPaths(): string[] {
+    const paths: string[] = [];
+    const setDir = this.config.setDir;
+
+    try {
+      const dirs = ['audio', 'accessories', 'environments', 'materials', 'effects'];
+      for (const dir of dirs) {
+        const fullPath = path.join(setDir, dir);
+        const files = fssync.readdirSync(fullPath, { recursive: true }) as string[];
+        for (const f of files) {
+          paths.push(path.join(dir, f));
+        }
+      }
+    } catch {}
+    return paths;
+  }
+
+  private generateAudioManifest(story: Story, audioResults: Map<string, any>): any {
+    return {
+      version: 2,
+      tts: Array.from(audioResults.entries()).map(([id, result]) => ({
+        id,
+        file: path.basename(result.audioPath),
+        duration: result.duration,
+        sampleRate: result.sampleRate
+      })),
+      sfx: story.dialogue
+        .filter(d => d.audioCue && d.audioCue !== 'tts_main')
+        .map(d => ({ id: d.audioCue, file: `${d.audioCue}.mp3` })),
+      bgm: [{ id: 'upbeat_loop', file: 'bgm_upbeat_loop.mp3', volume: 0.2, loop: true }]
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Code Generation
+  // ============================================================================
+
+  private generateAnimationCode(story: Story, characters: Character[], timeline: AnimationTimeline): string {
+    const timelineJson = JSON.stringify(timeline, null, 2);
+    const charactersJson = JSON.stringify(characters, null, 2);
+
+    return `/**
+ * andios v2 — Generated Animation
+ * Story: ${story.title}
+ * Duration: ${story.durationSeconds}s @ 60 FPS
+ * Characters: ${characters.length}
+ * Generated: ${new Date().toISOString()}
+ */
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+
+// ============================================================================
+// Embedded Data
+// ============================================================================
+const TIMELINE = ${timelineJson};
+const CHARACTERS = ${charactersJson};
+const STORY_TITLE = "${story.title.replace(/"/g, '\\"')}";
+const DURATION = ${story.durationSeconds};
+const FPS = 60;
+
+// ============================================================================
+// Runtime
+// ============================================================================
+let scene, camera, renderer, controls;
+let characterMeshes = new Map();
+let mixers = new Map();
+let currentTime = 0;
+let isPlaying = false;
+let animationId = null;
+
+async function init() {
+  // Renderer
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = false;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  document.body.appendChild(renderer.domElement);
+
+  // Scene
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x87CEEB);
+  scene.fog = new THREE.Fog(0x87CEEB, 50, 200);
+
+  // Camera (Orthographic for Roblox feel)
+  const aspect = window.innerWidth / window.innerHeight;
+  camera = new THREE.OrthographicCamera(-20*aspect, 20*aspect, 20, -20, 0.1, 1000);
+  camera.position.set(0, 15, 35);
+  camera.lookAt(0, 3, 0);
+
+  // Controls
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.target.set(0, 3, 0);
+
+  // Lighting
+  scene.add(new THREE.AmbientLight(0xFFFFFF, 0.7));
+  const dir = new THREE.DirectionalLight(0xFFFFFF, 0.5);
+  dir.position.set(50, 100, 50);
+  scene.add(dir);
+  scene.add(new THREE.HemisphereLight(0x87CEEB, 0x9E9E9E, 0.3));
+
+  // Ground
+  const ground = new THREE.Mesh(
+    new THREE.BoxGeometry(200, 2, 200),
+    new THREE.MeshStandardMaterial({ color: 0x9E9E9E, roughness: 1, metalness: 0, flatShading: true })
+  );
+  ground.position.y = -1;
+  scene.add(ground);
+
+  // Grid
+  const grid = new THREE.GridHelper(200, 50, 0x757575, 0x757575);
+  grid.material.opacity = 0.3;
+  grid.material.transparent = true;
+  scene.add(grid);
+
+  // Spawn
+  const spawn = new THREE.Mesh(
+    new THREE.CylinderGeometry(6, 6, 0.5, 16),
+    new THREE.MeshStandardMaterial({ color: 0xFFEB3B, roughness: 1, metalness: 0, flatShading: true, emissive: 0xFFEB3B, emissiveIntensity: 0.3 })
+  );
+  spawn.position.y = -0.25;
+  scene.add(spawn);
+
+  // Create characters
+  CHARACTERS.forEach(charData => {
+    const mesh = createCharacterMesh(charData);
+    scene.add(mesh);
+    characterMeshes.set(charData.id, mesh);
+    mixers.set(charData.id, new THREE.AnimationMixer(mesh));
+  });
+
+  // Resize handler
+  window.addEventListener('resize', onResize);
+  onResize();
+
+  // Start
+  isPlaying = true;
+  animate();
+}
+
+function onResize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h);
+  const aspect = w / h;
+  camera.left = -20 * aspect; camera.right = 20 * aspect;
+  camera.top = 20; camera.bottom = -20;
+  camera.updateProjectionMatrix();
+}
+
+function createCharacterMesh(data) {
+  const group = new THREE.Group();
+  group.name = data.id;
+
+  const mats = {
+    head: new THREE.MeshStandardMaterial({ color: data.colors.head, roughness: 0.9, metalness: 0.05, flatShading: true }),
+    torso: new THREE.MeshStandardMaterial({ color: data.colors.torso, roughness: 0.9, metalness: 0.05, flatShading: true }),
+    leftArm: new THREE.MeshStandardMaterial({ color: data.colors.leftArm, roughness: 0.9, metalness: 0.05, flatShading: true }),
+    rightArm: new THREE.MeshStandardMaterial({ color: data.colors.rightArm, roughness: 0.9, metalness: 0.05, flatShading: true }),
+    leftLeg: new THREE.MeshStandardMaterial({ color: data.colors.leftLeg, roughness: 0.9, metalness: 0.05, flatShading: true }),
+    rightLeg: new THREE.MeshStandardMaterial({ color: data.colors.rightLeg, roughness: 0.9, metalness: 0.05, flatShading: true })
+  };
+
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(1, 1.2, 0.6), mats.torso);
+  group.add(torso);
+
+  const head = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mats.head);
+  head.position.y = 1.1; head.name = 'head'; torso.add(head);
+
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.4), new THREE.MeshBasicMaterial({ color: 0xFFFFFF, transparent: true }));
+  face.position.set(0, 0.05, 0.501); face.name = 'face'; head.add(face);
+
+  const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.2, 0.4), mats.leftArm);
+  leftArm.position.set(-0.7, 0.4, 0); leftArm.name = 'leftArm'; torso.add(leftArm);
+
+  const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.2, 0.4), mats.rightArm);
+  rightArm.position.set(0.7, 0.4, 0); rightArm.name = 'rightArm'; torso.add(rightArm);
+
+  const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.4, 0.4), mats.leftLeg);
+  leftLeg.position.set(-0.3, -0.7, 0); leftLeg.name = 'leftLeg'; torso.add(leftLeg);
+
+  const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.4, 0.4), mats.rightLeg);
+  rightLeg.position.set(0.3, -0.7, 0); rightLeg.name = 'rightLeg'; torso.add(rightLeg);
+
+  group.position.set(...data.position);
+  group.rotation.y = THREE.MathUtils.degToRad(data.rotation[1]);
+
+  // Animations
+  group.userData.animations = createAnimations(group);
+  group.userData.mixer = new THREE.AnimationMixer(group);
+  return group;
+}
+
+function createAnimations(group) {
+  const clips = {};
+  // Idle
+  clips.idle = new THREE.AnimationClip('idle', 3, [
+    new THREE.QuaternionKeyframeTrack('torso.quaternion', [0, 1.5, 3], [0,0,0,1, 0.004,0,0,1, 0,0,0,1])
+  ]);
+  // Walk
+  clips.walk = new THREE.AnimationClip('walk', 0.8, [
+    new THREE.QuaternionKeyframeTrack('leftLeg.quaternion', [0, 0.4, 0.8], [0,0,0,1, 0.38,0,0,0.92, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('rightLeg.quaternion', [0, 0.4, 0.8], [0,0,0,1, -0.38,0,0,0.92, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('leftArm.quaternion', [0, 0.4, 0.8], [0,0,0,1, -0.38,0,0,0.92, 0,0,0,1]),
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.4, 0.8], [0,0,0,1, 0.38,0,0,0.92, 0,0,0,1])
+  ]);
+  // Wave
+  clips.wave = new THREE.AnimationClip('wave', 1.5, [
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.2, 0.4, 0.6, 0.8, 1.5], [0,0,0,1, 0.64,0,0.22,0.73, 0.64,0,-0.22,0.73, 0.64,0,0.22,0.73, 0.64,0,-0.22,0.73, 0,0,0,1])
+  ]);
+  // UwU pose
+  clips.uwu_pose = new THREE.AnimationClip('uwu_pose', 1.5, [
+    new THREE.QuaternionKeyframeTrack('leftArm.quaternion', [0, 0.5, 1.5], [0,0,-0.13,0.99, 0.34,0,-0.34,0.88, 0,0,-0.13,0.99]),
+    new THREE.QuaternionKeyframeTrack('rightArm.quaternion', [0, 0.5, 1.5], [0,0,0.13,0.99, 0.34,0,0.34,0.88, 0,0,0.13,0.99]),
+    new THREE.QuaternionKeyframeTrack('head.quaternion', [0, 0.5, 1.5], [0,0,0,1, -0.09,0.04,0,0.99, 0,0,0,1])
+  ]);
+  return clips;
+}
+
+function animate() {
+  if (!isPlaying) return;
+  animationId = requestAnimationFrame(animate);
+
+  const delta = 1 / FPS;
+  currentTime += delta;
+
+  // Update mixers
+  mixers.forEach(mixer => mixer.update(delta));
+
+  // Process timeline
+  TIMELINE.events.forEach(event => {
+    if (Math.abs(event.time - currentTime) < 1/FPS) handleEvent(event);
+  });
+
+  controls.update();
+  renderer.render(scene, camera);
+
+  if (currentTime >= DURATION) stop();
+}
+
+function handleEvent(event) {
+  switch (event.type) {
+    case 'animation':
+      const mesh = characterMeshes.get(event.payload.characterId);
+      if (mesh && mesh.userData.animations[event.payload.clipName]) {
+        const action = mesh.userData.mixer.clipAction(mesh.userData.animations[event.payload.clipName]);
+        action.reset().play();
+      }
+      break;
+    case 'expression':
+      // Face texture swap would go here
+      break;
+  }
+}
+
+function stop() { isPlaying = false; if (animationId) cancelAnimationFrame(animationId); }
+
+export { init, animate, stop, scene, camera, renderer, currentTime, DURATION, FPS };
+
+if (typeof window !== 'undefined') {
+  init().catch(console.error);
+}
+`;
+  }
+
+  private generatePreviewHtml(): string {
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>andios v2 Preview - ${new Date().toISOString()}</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0d0d1a; color: #f0f0f0; font-family: monospace; min-height: 100vh; overflow: hidden; }
+    #canvas { width: 100%; height: 100vh; display: block; }
+    .ui { position: fixed; top: 16px; left: 16px; right: 16px; display: flex; justify-content: space-between; z-index: 100; pointer-events: none; }
+    .ui > * { pointer-events: auto; }
+    .panel { background: rgba(26,26,46,0.95); border: 1px solid #2a2a4a; border-radius: 8px; padding: 12px 16px; backdrop-filter: blur(8px); }
+    .title { background: linear-gradient(45deg, #ff69b4, #00ffff, #ffd700); -webkit-background-clip: text; -webkit-text-fill-color: transparent; font-weight: 700; font-size: 1.2rem; }
+    .stats { display: flex; gap: 24px; font-size: 0.85rem; }
+    .stat { color: #00ffff; font-weight: 600; }
+    .controls { display: flex; gap: 8px; }
+    .btn { width: 44px; height: 44px; border-radius: 50%; border: none; background: rgba(13,13,26,0.9); border: 1px solid #2a2a4a; color: #fff; cursor: pointer; font-size: 1.2rem; transition: all 0.15s; }
+    .btn:hover { border-color: #ff69b4; background: rgba(255,105,180,0.1); }
+    .btn.playing { background: linear-gradient(45deg, #ff69b4, #ff10f0); border-color: #ff69b4; animation: pulse 1.5s infinite; }
+    @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(255,105,180,0.4); } 50% { box-shadow: 0 0 0 12px rgba(255,105,180,0); } }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <div class="ui">
+    <div class="panel"><span class="title">andios v2</span></div>
+    <div class="panel stats">
+      <span>FPS: <span class="stat" id="fps">60</span></span>
+      <span>Time: <span class="stat" id="time">0.00s</span></span>
+      <span>Progress: <span class="stat" id="progress">0%</span></span>
+    </div>
+    <div class="panel controls">
+      <button class="btn" id="rewind" title="Restart">⏮</button>
+      <button class="btn" id="playpause" title="Play/Pause">▶</button>
+      <button class="btn" id="stop" title="Stop">⏹</button>
+      <button class="btn" id="forward" title="End">⏭</button>
+    </div>
+  </div>
+  <script type="module" src="./animation.js"></script>
+</body>
+</html>`;
   }
 }
 
@@ -201,17 +723,33 @@ export function createCharacterDef(
   id: string,
   name: string,
   bodyType: BodyType = 'R6',
-  colors?: CharacterColors,
-  accessories?: Character['accessories']
+  colors?: CharacterColors
 ): Character {
   return {
     id,
     name,
     bodyType,
-    colors: colors ?? generateCharacterColors(bodyType, 'coordinated'),
-    accessories: accessories ?? [{ id: 'face_uwu', type: 'face' }],
+    colors: colors || { head: '#F5CDAB', torso: '#E01B24', leftArm: '#F5CDAB', rightArm: '#F5CDAB', leftLeg: '#00FFFF', rightLeg: '#00FFFF' },
+    accessories: [{ id: 'face_uwu', type: 'face' }],
+    position: [0, 0, 0],
+    rotation: [0, 0, 0],
+    scale: 1
   };
 }
+
+// ============================================================================
+// vicX Rendering Engine Exports
+// ============================================================================
+
+export {
+  VicXEngine,
+  renderAnimation,
+  getVicXEngine,
+  vicxCLI,
+  type VicXConfig,
+  type RenderJob,
+  DEFAULT_VICX_CONFIG
+} from './vicx-engine/index.js';
 
 // ============================================================================
 // CLI Entry Point
@@ -222,28 +760,29 @@ async function main(): Promise<void> {
   const seed: StorySeed = {};
   const config: Partial<AndiosConfig> = {};
 
-  // Parse simple CLI args
-  args.forEach((arg: string, i: number) => {
-    const nextArg = args[i + 1];
-    if (arg === '--theme' && nextArg) seed.theme = nextArg as StorySeed['theme'];
-    if (arg === '--duration' && nextArg) seed.durationTarget = parseInt(nextArg, 10);
-    if (arg === '--chars' && nextArg) seed.characters = parseInt(nextArg, 10);
-    if (arg === '--tone' && nextArg) seed.tone = nextArg as StorySeed['tone'];
-    if (arg === '--output' && nextArg) config.outputDir = nextArg;
+  args.forEach((arg, i) => {
+    const next = args[i + 1];
+    if (arg === '--theme' && next) seed.theme = next;
+    if (arg === '--duration' && next) seed.durationTarget = parseInt(next, 10);
+    if (arg === '--chars' && next) seed.characters = parseInt(next, 10);
+    if (arg === '--tone' && next) seed.tone = next as any;
+    if (arg === '--output' && next) config.outputDir = next;
+    if (arg === '--no-tts') config.enableTTS = false;
+    if (arg === '--preview') config.enablePreview = true;
   });
 
   try {
     const manifest = await runAndios(seed, config);
     console.log('\n✅ Generation complete!');
-    console.log(`📁 Output: ${config.outputDir ?? './dist'}`);
-    console.log(`📄 Manifest: ${path.join(config.outputDir ?? './dist', 'manifest.json')}`);
+    console.log(`📁 Output: ${config.outputDir || './output'}`);
+    console.log(`📄 Manifest: ${path.join(config.outputDir || './output', 'manifest.json')}`);
+    console.log(`🌐 Preview: ${path.join(config.outputDir || './output', 'preview.html')}`);
   } catch (error) {
     console.error('❌ Generation failed:', error);
     process.exit(1);
   }
 }
 
-// Run if executed directly
 if (import.meta.url === `file://${process.argv[1]}`) {
   main();
 }

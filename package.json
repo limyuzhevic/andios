@@ -1,7 +1,7 @@
 {
   "name": "andios",
-  "version": "0.1.0",
-  "description": "Roblox-style video generation pipeline — writes three.js animation code",
+  "version": "2.0.0",
+  "description": "Roblox-style video generation pipeline — 60 FPS, local TTS, lightweight preview, vicX rendering",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -9,23 +9,39 @@
     "build": "tsc",
     "dev": "tsc --watch",
     "generate": "node dist/index.js",
-    "clean": "rm -rf dist"
+    "generate:obby": "node dist/index.js --theme obby --duration 45 --tone chaotic",
+    "generate:friendship": "node dist/index.js --theme friendship --duration 50 --tone wholesome",
+    "generate:parkour": "node dist/index.js --theme parkour --duration 60 --tone meme",
+    "preview": "electron preview/main.js",
+    "preview:dev": "electron preview/main.js --dev",
+    "render": "node dist/scripts/render.js",
+    "render:mp4": "node dist/scripts/render.js render file://$(pwd)/output/preview.html output/animation.mp4 --duration 30",
+    "clean": "rm -rf dist output tmp",
+    "setup:tts": "node scripts/download-piper.js",
+    "setup:vicx": "npm install puppeteer-core && npx puppeteer-core install chrome"
   },
   "keywords": [
     "roblox",
     "threejs",
     "animation",
     "video-generation",
-    "blocky"
+    "blocky",
+    "tts",
+    "piper",
+    "vicx",
+    "rendering"
   ],
   "author": "limyuzhevic",
   "license": "MIT",
   "dependencies": {
-    "three": "^0.165.0"
+    "three": "^0.165.0",
+    "web-audio-api": "^1.6.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/three": "^0.165.0",
+    "electron": "^28.0.0",
+    "puppeteer-core": "^22.15.0",
     "typescript": "^5.5.0"
   },
   "engines": {
