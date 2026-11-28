@@ -4,7 +4,7 @@
  * R6 (6 parts) and R15 (15 parts) rig support.
  */
 import * as THREE from 'three';
-import { R6_DIMENSIONS, R15_DIMENSIONS, hexToThreeColor, } from '../utils/roblox.js';
+import { R6_DIMENSIONS, R15_DIMENSIONS, ROBLOX_COLORS, hexToThreeColor, generateCharacterColors, } from '../utils/roblox.js';
 // ============================================================================
 // Material Creation
 // ============================================================================

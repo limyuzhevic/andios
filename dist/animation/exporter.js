@@ -5,6 +5,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { AnimationBuilder } from './builder.js';
+import { AssetLoader, LoadedAssets } from '../assets/loader.js';
 export class AnimationExporter {
     options;
     constructor(options) {

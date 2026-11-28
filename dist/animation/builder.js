@@ -3,6 +3,10 @@
  * Builds the timeline and exports animation.js code.
  * Does NOT instantiate three.js objects during build (runs in Node.js).
  */
+import { createCharacter, createCharacters } from '../character/factory.js';
+import { createAnimationController, AnimationController } from '../character/animations.js';
+import { AssetLoader, LoadedAssets } from '../assets/loader.js';
+import { AudioManager } from '../audio/manager.js';
 // ============================================================================
 // Animation Builder Class
 // ============================================================================
