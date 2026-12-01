@@ -61,11 +61,11 @@ export class PiperTTS {
   constructor(config?: Partial<TTSConfig>) {
     const cfg = configManager.get();
     const defaultTts: TTSConfig = {
-      engine: 'piper',
-      voice: 'en_US-lessac-medium',
-      speed: 1.15,
-      pitch: 1.1,
-      energy: 1.2,
+      engine: 'web',
+      voice: 'en-US-male-1',
+      speed: 1.0,
+      pitch: 1.0,
+      energy: 1.0,
       sampleRate: 22050
     };
     this.config = { ...defaultTts, ...cfg?.audio?.tts, ...config };
@@ -359,20 +359,15 @@ export class TTSManager {
   private currentEngine: 'piper' | 'web' | 'none' = 'none';
   private cache: Map<string, TTSResult> = new Map();
 
-  async initialize(engine?: 'piper' | 'web'): Promise<void> {
+  async initialize(engine?: 'fish-audio' | 'elevenlabs' | 'web'): Promise<void> {
     const cfg = configManager.get();
-    const preferredEngine = engine || cfg?.audio?.tts?.engine || 'piper';
+    const preferredEngine = engine || cfg?.audio?.tts?.engine || 'web';
 
-    if (preferredEngine === 'piper') {
-      try {
-        this.piper = new PiperTTS();
-        await this.piper.initialize();
-        this.currentEngine = 'piper';
-        console.log('[TTS] Piper engine ready');
-        return;
-      } catch (e) {
-        console.warn('[TTS] Piper failed, falling back:', e);
-      }
+    // Piper is deprecated, use cloud TTS instead
+    if (preferredEngine === 'fish-audio' || preferredEngine === 'elevenlabs') {
+      console.warn('[TTS] Piper is deprecated. Use cloudTTSManager for Fish Audio or ElevenLabs.');
+      this.currentEngine = 'none';
+      return;
     }
 
     if (typeof window !== 'undefined') {
@@ -383,7 +378,7 @@ export class TTSManager {
     }
 
     this.currentEngine = 'none';
-    console.warn('[TTS] No TTS engine available');
+    console.warn('[TTS] No TTS engine available. Use cloudTTSManager for cloud TTS.');
   }
 
   async synthesize(options: TTSOptions): Promise<TTSResult> {
@@ -396,17 +391,13 @@ export class TTSManager {
     let result: TTSResult;
 
     switch (this.currentEngine) {
-      case 'piper':
-        if (!this.piper) throw new Error('Piper not initialized');
-        result = await this.piper.synthesize(options);
-        break;
       case 'web':
         if (!this.webSpeech) throw new Error('Web Speech not initialized');
         result = await this.webSpeech.synthesize(options);
         break;
       case 'none':
       default:
-        console.warn('[TTS] No TTS engine available (run `npm run setup:tts` to install Piper). Generating silent audio.');
+        console.warn('[TTS] No TTS engine available. Use cloudTTSManager for cloud TTS (Fish Audio/ElevenLabs). Generating silent audio.');
         result = await this.generateSilentAudio(options);
         break;
     }
