@@ -135,19 +135,33 @@ export class ConfigManager {
       },
       audio: {
         tts: {
-          engine: 'piper',
-          voice: 'en_US-lessac-medium',
-          speed: 1.15,
-          pitch: 1.1,
-          energy: 1.2,
-          sampleRate: 22050
+          engine: 'fish-audio',
+          voice: 'en-US-male-1',
+          speed: 1.0,
+          pitch: 1.0,
+          energy: 1.0,
+          sampleRate: 44100,
+          fishAudio: {
+            apiKey: '',
+            baseUrl: 'https://api.fish.audio',
+            latency: 'balanced'
+          },
+          elevenlabs: {
+            apiKey: '',
+            voiceId: '21m00Tcm4TlvDq8ikWAM',
+            modelId: 'eleven_multilingual_v2',
+            stability: 0.5,
+            similarityBoost: 0.75,
+            style: 0.0,
+            useSpeakerBoost: true
+          }
         },
         sfx: { enabled: true, volume: 0.7 },
         bgm: { enabled: true, volume: 0.2 },
         masterVolume: 1.0
       },
       story: {
-        templates: ['obby_failure', 'friendship_moment', 'tycoon_rivals', 'roleplay_twist'],
+        templates: ['obby_curse', 'friendship_promise', 'parkour_legend', 'mystery_bury', 'build_battle_curse'],
         uwuIntensity: 0.3,
         memeMode: false
       },

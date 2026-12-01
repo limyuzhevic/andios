@@ -1,14 +1,14 @@
 /**
  * andios v2 — Audio Manager
- * Handles TTS (Piper), SFX, BGM with precise 60 FPS synchronization
+ * Handles TTS (Fish Audio / ElevenLabs), SFX, BGM with precise 60 FPS synchronization
  */
 
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { AudioContext, AudioBuffer, AudioBufferSourceNode, GainNode } from 'web-audio-api';
-import type { LoadedAssets, AudioTrack } from '../types';
-import { ttsManager } from './tts.js';
-import type { TTSResult } from './tts.js';
+import type { LoadedAssets, AudioTrack, Character, VoiceProfile, CloudTTSOptions, CloudTTSResult } from '../types';
+import { cloudTTSManager } from './tts-cloud.js';
+import { CaptionGenerator } from './captions.js';
 import { configManager } from '../core/config.js';
 
 // ============================================================================
@@ -56,6 +56,7 @@ export class AudioManager {
   private isInitialized: boolean = false;
   private currentTimelineTime: number = 0;
   private scheduledEvents: AudioEvent[] = [];
+  private captionGenerator: CaptionGenerator;
 
   constructor() {
     const cfg = configManager.get();
@@ -64,12 +65,16 @@ export class AudioManager {
       ttsVolume: 1.0,
       sfxVolume: cfg?.audio?.sfx?.volume ?? 0.7,
       bgmVolume: cfg?.audio?.bgm?.volume ?? 0.2,
-      sampleRate: cfg?.audio?.tts?.sampleRate ?? 22050
+      sampleRate: cfg?.audio?.tts?.sampleRate ?? 44100
     };
+    this.captionGenerator = new CaptionGenerator();
   }
 
   async initialize(): Promise<void> {
     if (this.isInitialized) return;
+
+    // Initialize cloud TTS
+    await cloudTTSManager.initialize();
 
     // Create audio context
     this.context = new AudioContext({
@@ -132,34 +137,128 @@ export class AudioManager {
   }
 
   // ============================================================================
-  // TTS Integration
+  // TTS Integration (Cloud)
   // ============================================================================
 
-  async queueTTS(text: string, characterId: string, timestamp: number, options?: any): Promise<void> {
-    const result = await ttsManager.synthesize({
+  async queueTTS(
+    text: string, 
+    characterId: string, 
+    timestamp: number, 
+    options?: { 
+      voiceProfile?: VoiceProfile;
+      referenceAudioPath?: string;
+      speed?: number;
+      pitch?: number;
+    }
+  ): Promise<void> {
+    const result = await cloudTTSManager.synthesize({
       text,
-      outputPath: path.join(process.cwd(), 'output', 'audio', `tts_${characterId}_${timestamp}.wav`)
+      voice: options?.voiceProfile?.voiceId,
+      speed: options?.speed,
+      pitch: options?.pitch,
+      referenceAudioPath: options?.referenceAudioPath,
+      outputPath: path.join(process.cwd(), 'output', 'audio', `tts_${characterId}_${timestamp}.wav`),
+      voiceProfile: options?.voiceProfile,
+      characterId
     });
 
     const buffer = await this.loadAudioFile(result.audioPath);
     const bufferId = `tts_${characterId}_${timestamp}`;
     this.buffers.set(bufferId, buffer);
 
+    // Add to caption generator
+    if (result.captionEntry) {
+      this.captionGenerator.addEntry({
+        startTime: timestamp,
+        endTime: timestamp + result.duration,
+        text,
+        characterId
+      });
+    }
+
     this.queueAudio({
       id: bufferId,
       type: 'tts',
       buffer,
       startTime: timestamp,
-      playAt: 0, // Will be calculated at play time
+      playAt: 0,
       volume: this.config.ttsVolume,
       loop: false,
       characterId
     });
   }
 
+  async queueTTSForDialogue(
+    dialogue: any[],
+    characters: Character[]
+  ): Promise<void> {
+    const voiceProfiles = new Map<string, VoiceProfile>();
+    for (const char of characters) {
+      if (char.voiceProfile) {
+        voiceProfiles.set(char.id, char.voiceProfile);
+      }
+    }
+
+    const results = await cloudTTSManager.synthesizeForStory(dialogue, characters, voiceProfiles);
+
+    for (const [lineId, result] of results) {
+      const line = dialogue.find(l => l.id === lineId);
+      if (!line) continue;
+
+      const buffer = await this.loadAudioFile(result.audioPath);
+      const bufferId = `tts_${lineId}`;
+      this.buffers.set(bufferId, buffer);
+
+      // Add to caption generator
+      if (result.captionEntry) {
+        this.captionGenerator.addEntry({
+          startTime: result.captionEntry.startTime,
+          endTime: result.captionEntry.endTime,
+          text: result.captionEntry.text,
+          characterId: line.characterId
+        });
+      }
+
+      this.queueAudio({
+        id: bufferId,
+        type: 'tts',
+        buffer,
+        startTime: line.timestamp,
+        playAt: 0,
+        volume: this.config.ttsVolume,
+        loop: false,
+        characterId: line.characterId
+      });
+    }
+  }
+
   private async loadAudioFile(filePath: string): Promise<AudioBuffer> {
     const data = await fs.readFile(filePath);
     return this.decodeAudioData(data);
+  }
+
+  // ============================================================================
+  // Caption Generation
+  // ============================================================================
+
+  getCaptionGenerator(): CaptionGenerator {
+    return this.captionGenerator;
+  }
+
+  async generateCaptions(outputDir: string, baseName: string = 'captions') {
+    return this.captionGenerator.saveAll(outputDir, baseName);
+  }
+
+  getCaptionSRT(): string {
+    return this.captionGenerator.generateSRT();
+  }
+
+  getCaptionVTT(): string {
+    return this.captionGenerator.generateVTT();
+  }
+
+  getCaptionJSON(): string {
+    return this.captionGenerator.generateJSON();
   }
 
   // ============================================================================
@@ -279,11 +378,10 @@ export class AudioManager {
   }
 
   private processEvents(): void {
-    // Process scheduled timeline events
     this.scheduledEvents = this.scheduledEvents.filter(e => {
       if (e.time <= this.currentTimelineTime) {
         this.handleEvent(e);
-        return false; // Remove
+        return false;
       }
       return true;
     });
@@ -367,6 +465,10 @@ export class AudioManager {
 
   getPlayingCount(): number {
     return this.playingSources.size;
+  }
+
+  getTTS_engine(): string {
+    return cloudTTSManager.getEngine();
   }
 }
 

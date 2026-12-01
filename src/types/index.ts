@@ -88,12 +88,31 @@ export interface AudioConfig {
 }
 
 export interface TTSConfig {
-  engine: 'piper' | 'coqui' | 'silero' | 'web' | 'none';
+  engine: 'fish-audio' | 'elevenlabs' | 'web' | 'none';
   voice: string;
   speed: number;
   pitch: number;
   energy: number;
   sampleRate: number;
+  fishAudio?: FishAudioConfig;
+  elevenlabs?: ElevenLabsConfig;
+}
+
+export interface FishAudioConfig {
+  apiKey: string;
+  baseUrl?: string;
+  referenceId?: string; // For voice cloning
+  latency?: 'balanced' | 'optimized';
+}
+
+export interface ElevenLabsConfig {
+  apiKey: string;
+  voiceId: string;
+  modelId?: string;
+  stability?: number;
+  similarityBoost?: number;
+  style?: number;
+  useSpeakerBoost?: boolean;
 }
 
 export interface SFXConfig {
@@ -193,6 +212,24 @@ export interface StoryMetadata {
   templateId?: string;
   characters: number;
   fps: number;
+  captions?: CaptionManifest;
+}
+
+export interface CaptionManifest {
+  srtPath: string;
+  vttPath: string;
+  jsonPath: string;
+  language: string;
+  generatedAt: string;
+}
+
+export interface CaptionEntry {
+  index: number;
+  startTime: number; // seconds
+  endTime: number; // seconds
+  text: string;
+  characterId?: string;
+  characterName?: string;
 }
 
 // ============================================================================
@@ -228,6 +265,28 @@ export interface Character {
   rotation: [number, number, number];
   scale: number;
   personality?: PersonalityTraits;
+  faceReference?: FaceReference;
+  voiceProfile?: VoiceProfile;
+}
+
+export interface FaceReference {
+  imagePath: string; // Path to reference image
+  faceRect?: [number, number, number, number]; // x, y, width, height (normalized 0-1)
+  eyePositions?: [[number, number], [number, number]]; // Left eye, right eye (normalized)
+  mouthPosition?: [number, number]; // Mouth center (normalized)
+  expressionMap?: Record<Emotion, [number, number, number, number]>; // Emotion -> face rect
+}
+
+export interface VoiceProfile {
+  engine: 'fish-audio' | 'elevenlabs';
+  voiceId: string;
+  referenceAudioPath?: string; // For voice cloning
+  speed?: number;
+  pitch?: number;
+  stability?: number;
+  similarityBoost?: number;
+  style?: number;
+  useSpeakerBoost?: boolean;
 }
 
 export interface PersonalityTraits {
@@ -248,6 +307,8 @@ export interface CharacterInstance {
   animations: Map<string, any>; // THREE.AnimationClip
   mixer: any; // THREE.AnimationMixer
   scale: number;
+  faceReference?: FaceReference;
+  voiceProfile?: VoiceProfile;
 }
 
 // ============================================================================
@@ -305,6 +366,7 @@ export interface AnimationTimeline {
   characters: Character[];
   audioTracks: AudioTrack[];
   dialogue?: DialogueLine[]; // Reference to story dialogue
+  captions?: CaptionEntry[];
 }
 
 export interface AudioTrack {
@@ -317,6 +379,7 @@ export interface AudioTrack {
   text?: string;
   volume: number;
   loop: boolean;
+  captionEntry?: CaptionEntry;
 }
 
 // ============================================================================
@@ -427,6 +490,7 @@ export interface GenerationManifest {
   timeline: string;
   audio: string[];
   assets: string[];
+  captions?: string[]; // SRT, VTT, JSON paths
   duration: number;
   fps: number;
   generatedAt: string;
@@ -466,6 +530,54 @@ export interface PreviewRuntimeConfig {
 // Audio Types
 // ============================================================================
 
+export interface TTSOptions {
+  text: string;
+  voice?: string;
+  speed?: number;
+  pitch?: number;
+  energy?: number;
+  outputPath?: string;
+  speakerId?: number;
+  sampleRate?: number;
+  referenceAudioPath?: string;
+  voiceProfile?: VoiceProfile;
+  characterId?: string;
+}
+
+export interface TTSResult {
+  audioPath: string;
+  duration: number;
+  sampleRate: number;
+  phonemes?: Phoneme[];
+}
+
+export interface TTSVoice {
+  id: string;
+  name: string;
+  language: string;
+  quality: 'low' | 'medium' | 'high';
+  sampleRate: number;
+  speakerCount: number;
+  engine: 'fish-audio' | 'elevenlabs';
+  metadata?: Record<string, any>;
+  path?: string;
+  configPath?: string;
+}
+
+export interface CloudTTSOptions extends TTSOptions {
+  voiceProfile?: VoiceProfile;
+  referenceAudioPath?: string;
+  characterId?: string;
+}
+
+export interface CloudTTSResult extends TTSResult {
+  captionEntry?: {
+    startTime: number;
+    endTime: number;
+    text: string;
+  };
+}
+
 export interface LoadedAssets {
   audio: AudioManifest;
   accessories: AccessoryManifest[];
@@ -484,6 +596,7 @@ export interface AudioTrack {
   text?: string;
   volume: number;
   loop: boolean;
+  captionEntry?: CaptionEntry;
 }
 
 // ============================================================================

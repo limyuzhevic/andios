@@ -4,9 +4,11 @@
  */
 
 import * as THREE from 'three';
+import * as fs from 'fs/promises';
+import * as path from 'path';
 import type {
   Character, CharacterColors, BodyType, CharacterInstance as CharacterInstanceType,
-  AnimationClip, Keyframe, AnimationClipName
+  AnimationClip, Keyframe, AnimationClipName, FaceReference
 } from '../types';
 import { configManager } from '../core/config.js';
 
@@ -129,6 +131,87 @@ export function createFaceMaterial(texture?: THREE.Texture): THREE.MeshBasicMate
     side: THREE.DoubleSide,
     color: 0xFFFFFF
   });
+}
+
+// ============================================================================
+// Face Reference Texture Loader
+// ============================================================================
+
+const faceTextureCache = new Map<string, THREE.Texture>();
+
+export async function loadFaceTexture(faceReference: FaceReference): Promise<THREE.Texture | null> {
+  const cacheKey = faceReference.imagePath;
+  
+  if (faceTextureCache.has(cacheKey)) {
+    return faceTextureCache.get(cacheKey)!;
+  }
+
+  try {
+    const fullPath = path.join(process.cwd(), faceReference.imagePath);
+    const imageData = await fs.readFile(fullPath);
+    
+    // Create texture from image buffer
+    const blob = new Blob([imageData]);
+    const imageUrl = URL.createObjectURL(blob);
+    
+    const texture = await new Promise<THREE.Texture>((resolve, reject) => {
+      const loader = new THREE.TextureLoader();
+      loader.load(imageUrl, (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        resolve(tex);
+        URL.revokeObjectURL(imageUrl);
+      }, undefined, reject);
+    });
+
+    faceTextureCache.set(cacheKey, texture);
+    return texture;
+  } catch (e) {
+    console.warn(`[Character] Failed to load face reference: ${faceReference.imagePath}`, e);
+    return null;
+  }
+}
+
+export function createFaceMaterialFromReference(faceReference: FaceReference | undefined): THREE.MeshBasicMaterial | null {
+  if (!faceReference) return null;
+  
+  // This is a synchronous version - texture should be pre-loaded
+  const texture = faceTextureCache.get(faceReference.imagePath);
+  if (!texture) return null;
+  
+  return createFaceMaterial(texture);
+}
+
+export async function prepareFaceReference(faceReference: FaceReference): Promise<THREE.MeshBasicMaterial | null> {
+  const texture = await loadFaceTexture(faceReference);
+  if (!texture) return null;
+  return createFaceMaterial(texture);
+}
+
+function applyFaceTextureToHead(head: THREE.Mesh, faceMaterial: THREE.MeshBasicMaterial): void {
+  // For blocky characters, the face is on the front face of the head cube
+  // We need to replace the front face material
+  const materials = head.material as THREE.Material[];
+  if (Array.isArray(materials)) {
+    // Find the front face material (typically index 0 or 2 for BoxGeometry)
+    // BoxGeometry faces: 0=right, 1=left, 2=top, 3=bottom, 4=front, 5=back
+    materials[4] = faceMaterial; // Front face
+    head.material = materials;
+  } else {
+    // Single material - create multi-material
+    const newMaterials = [
+      materials, // right
+      materials, // left
+      materials, // top
+      materials, // bottom
+      faceMaterial, // front (face)
+      materials  // back
+    ];
+    head.material = newMaterials;
+  }
 }
 
 // ============================================================================
@@ -463,7 +546,7 @@ export function createR15Character(
 // Unified Character Factory
 // ============================================================================
 
-export function createCharacter(character: Character): CharacterInstance {
+export async function createCharacter(character: Character): Promise<CharacterInstance> {
   let parts: R6Parts | R15Parts;
   const cfg = configManager.get();
 
@@ -484,6 +567,17 @@ export function createCharacter(character: Character): CharacterInstance {
 
   // Apply scale
   parts.root.scale.setScalar(character.scale || 1);
+
+  // Apply face reference if provided
+  if (character.faceReference) {
+    const faceMaterial = await prepareFaceReference(character.faceReference);
+    if (faceMaterial) {
+      const head = parts.head;
+      if (head) {
+        applyFaceTextureToHead(head, faceMaterial);
+      }
+    }
+  }
 
   // Build parts map
   const partsMap = new Map<string, THREE.Mesh>();
@@ -506,13 +600,19 @@ export function createCharacter(character: Character): CharacterInstance {
     colors: character.colors,
     animations: clips,
     mixer: null, // Will be created at runtime
-    scale: character.scale || 1
+    scale: character.scale || 1,
+    faceReference: character.faceReference,
+    voiceProfile: character.voiceProfile
   };
   return instance;
 }
 
-export function createCharacters(characters: Character[]): CharacterInstance[] {
-  return characters.map(createCharacter);
+export async function createCharacters(characters: Character[]): Promise<CharacterInstance[]> {
+  const instances: CharacterInstance[] = [];
+  for (const character of characters) {
+    instances.push(await createCharacter(character));
+  }
+  return instances;
 }
 
 // ============================================================================

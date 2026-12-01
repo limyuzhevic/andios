@@ -10,7 +10,7 @@ import { storyGenerator } from './generation/story.js';
 import { createCharacter, createCharacters } from './generation/character.js';
 import { AnimationController, TimelinePlayer } from './rendering/animation.js';
 import { AudioManager } from './audio/manager.js';
-import { ttsManager } from './audio/tts.js';
+import { cloudTTSManager } from './audio/tts-cloud.js';
 export const DEFAULT_CONFIG = {
     outputDir: './output',
     setDir: './set',
@@ -54,9 +54,17 @@ export class AndiosPipeline {
         let audioResults = new Map();
         if (this.config.enableTTS && cfg?.audio?.tts?.engine !== 'none') {
             console.log('[andios] 🎙️ Generating TTS audio...');
-            await ttsManager.initialize();
-            audioResults = await ttsManager.synthesizeForStory(story.dialogue);
+            await cloudTTSManager.initialize();
+            // Create character instances for voice profiles
+            const characterInstances = await createCharacters(characters);
+            audioResults = await cloudTTSManager.synthesizeForStory(story.dialogue, characters);
             console.log(`[andios]   Generated ${audioResults.size} audio clips`);
+            // Generate captions
+            const audioManager = new AudioManager();
+            await audioManager.initialize();
+            await audioManager.queueTTSForDialogue(story.dialogue, characters);
+            const captionManifest = await audioManager.generateCaptions(path.join(this.config.outputDir, 'captions'));
+            console.log(`[andios]   Captions generated: ${captionManifest.srtPath}`);
         }
         // 5. Export Everything
         console.log('[andios] 💾 Exporting to', this.config.outputDir);
@@ -276,6 +284,11 @@ export class AndiosPipeline {
             timeline: 'timeline.json',
             audio: Array.from(audioResults.keys()).map(k => `audio/${k}.wav`),
             assets: this.collectAssetPaths(),
+            captions: [
+                'captions/captions.srt',
+                'captions/captions.vtt',
+                'captions/captions.json'
+            ],
             duration: story.durationSeconds,
             fps: story.metadata.fps || 60,
             generatedAt: new Date().toISOString(),
@@ -284,7 +297,7 @@ export class AndiosPipeline {
                 rendering: { width: 1920, height: 1080, pixelRatio: 1, backgroundColor: '#87CEEB', camera: { type: 'orthographic', fov: 50, near: 0.1, far: 1000, position: [0, 15, 30], target: [0, 3, 0] }, lighting: { ambient: { color: '#FFFFFF', intensity: 0.7 }, directional: { color: '#FFFFFF', intensity: 0.5, position: [50, 100, 50] }, hemisphere: { skyColor: '#87CEEB', groundColor: '#9E9E9E', intensity: 0.3 } } },
                 character: { defaultBodyType: 'R6', style: 'blocky', material: { type: 'MeshStandardMaterial', roughness: 0.9, metalness: 0.05, flatShading: true }, colors: { skinTones: ['#F5CDAB'], brightPalette: ['#E01B24'], darkPalette: ['#0D0D0D'] } },
                 animation: { defaultFps: 60, interpolation: 'linear', keyframeQuantization: false, emoteLibrary: [] },
-                audio: { tts: { engine: 'piper', voice: 'en_US-lessac-medium', speed: 1.15, pitch: 1.1, energy: 1.2, sampleRate: 22050 }, sfx: { enabled: true, volume: 0.7 }, bgm: { enabled: true, volume: 0.2 }, masterVolume: 1.0 },
+                audio: { tts: { engine: 'fish-audio', voice: 'en-US-male-1', speed: 1.0, pitch: 1.0, energy: 1.0, sampleRate: 44100 }, sfx: { enabled: true, volume: 0.7 }, bgm: { enabled: true, volume: 0.2 }, masterVolume: 1.0 },
                 story: { templates: [], uwuIntensity: 0.3, memeMode: false },
                 output: { directory: './output', formats: ['json', 'js', 'html'], generatePreview: true, generateManifest: true },
                 preview: { enabled: true, port: 3456, autoOpen: false, headless: false },
@@ -322,7 +335,12 @@ export class AndiosPipeline {
             sfx: story.dialogue
                 .filter(d => d.audioCue && d.audioCue !== 'tts_main')
                 .map(d => ({ id: d.audioCue, file: `${d.audioCue}.mp3` })),
-            bgm: [{ id: 'upbeat_loop', file: 'bgm_upbeat_loop.mp3', volume: 0.2, loop: true }]
+            bgm: [{ id: 'upbeat_loop', file: 'bgm_upbeat_loop.mp3', volume: 0.2, loop: true }],
+            captions: [
+                'captions/captions.srt',
+                'captions/captions.vtt',
+                'captions/captions.json'
+            ]
         };
     }
     // ---------------------------------------------------------------------------

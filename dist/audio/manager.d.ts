@@ -1,9 +1,10 @@
 /**
  * andios v2 — Audio Manager
- * Handles TTS (Piper), SFX, BGM with precise 60 FPS synchronization
+ * Handles TTS (Fish Audio / ElevenLabs), SFX, BGM with precise 60 FPS synchronization
  */
 import { AudioContext, AudioBuffer } from 'web-audio-api';
-import type { LoadedAssets } from '../types';
+import type { LoadedAssets, Character, VoiceProfile } from '../types';
+import { CaptionGenerator } from './captions.js';
 export interface AudioConfig {
     masterVolume: number;
     ttsVolume: number;
@@ -38,13 +39,25 @@ export declare class AudioManager {
     private isInitialized;
     private currentTimelineTime;
     private scheduledEvents;
+    private captionGenerator;
     constructor();
     initialize(): Promise<void>;
     loadAssets(assets: LoadedAssets['audio']): Promise<void>;
     private loadBuffer;
     private decodeAudioData;
-    queueTTS(text: string, characterId: string, timestamp: number, options?: any): Promise<void>;
+    queueTTS(text: string, characterId: string, timestamp: number, options?: {
+        voiceProfile?: VoiceProfile;
+        referenceAudioPath?: string;
+        speed?: number;
+        pitch?: number;
+    }): Promise<void>;
+    queueTTSForDialogue(dialogue: any[], characters: Character[]): Promise<void>;
     private loadAudioFile;
+    getCaptionGenerator(): CaptionGenerator;
+    generateCaptions(outputDir: string, baseName?: string): Promise<import("../types").CaptionManifest>;
+    getCaptionSRT(): string;
+    getCaptionVTT(): string;
+    getCaptionJSON(): string;
     queueAudio(audio: QueuedAudio): void;
     playSFX(sfxId: string, timestamp?: number, volume?: number): void;
     startBGM(bgmId: string): void;
@@ -63,6 +76,7 @@ export declare class AudioManager {
     getCurrentTime(): number;
     getQueuedCount(): number;
     getPlayingCount(): number;
+    getTTS_engine(): string;
 }
 export declare const audioManager: AudioManager;
 //# sourceMappingURL=manager.d.ts.map
