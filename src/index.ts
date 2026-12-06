@@ -157,6 +157,30 @@ export class AndiosPipeline {
     // Generate colors based on emotion
     const colors = this.generateColorsForEmotion(emotion);
     
+    // Assign reference images based on character role
+    const referenceImages = [
+      'set/characters/0bf0e786-7123-4962-b415-4022c9b315f9.png',
+      'set/characters/718f9191-4063-4a4d-877a-070e3f40c700.jpg',
+      'set/characters/7192bbcd-6337-460a-8d2d-531f0f494488.jpg',
+      'set/characters/9f1da104-6d79-4041-b09e-4d5bdb1a7c5e.png',
+      'set/characters/f807a06f-27f0-4858-b168-48fecf2ac3da.png'
+    ];
+    
+    const faceReference = {
+      imagePath: referenceImages[index % referenceImages.length],
+      faceRect: [0.2, 0.1, 0.6, 0.7] as [number, number, number, number]
+    };
+    
+    // Assign voice profile based on character
+    const voiceProfiles = [
+      { engine: 'fish-audio' as const, voiceId: 'en-US-male-1', speed: 1.0, pitch: 1.0 },
+      { engine: 'fish-audio' as const, voiceId: 'en-US-female-1', speed: 1.0, pitch: 1.1 },
+      { engine: 'elevenlabs' as const, voiceId: '21m00Tcm4TlvDq8ikWAM', speed: 1.0, pitch: 1.0 },
+      { engine: 'elevenlabs' as const, voiceId: 'ErXwobaYiN019PkySvjV', speed: 1.0, pitch: 0.9 }
+    ];
+    
+    const voiceProfile = voiceProfiles[index % voiceProfiles.length];
+    
     return {
       id,
       name,
@@ -171,7 +195,9 @@ export class AndiosPipeline {
         expressiveness: emotion === 'uwu' ? 0.9 : 0.5,
         speed: emotion === 'angry' ? 1.2 : 1.0,
         quirkiness: emotion === 'uwu' ? 0.8 : 0.4
-      }
+      },
+      faceReference,
+      voiceProfile
     };
   }
 

@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "description": "Character reference images for AI to use for face generation",
+  "characters": [
+    {
+      "id": "leo",
+      "name": "Leo",
+      "referenceImages": [
+        "set/characters/0bf0e786-7123-4962-b415-4022c9b315f9.png",
+        "set/characters/718f9191-4063-4a4d-877a-070e3f40c700.jpg"
+      ],
+      "faceRect": [0.2, 0.1, 0.6, 0.7],
+      "description": "Main protagonist - young boy with default Roblox skin"
+    },
+    {
+      "id": "mayor",
+      "name": "Mayor",
+      "referenceImages": [
+        "set/characters/7192bbcd-6337-460a-8d2d-531f0f494488.jpg",
+        "set/characters/9f1da104-6d79-4041-b09e-4d5bdb1a7c5e.png"
+      ],
+      "faceRect": [0.2, 0.1, 0.6, 0.7],
+      "description": "Antagonist - rich mayor/bully character"
+    },
+    {
+      "id": "sidekick",
+      "name": "Sidekick",
+      "referenceImages": [
+        "set/characters/f807a06f-27f0-4858-b168-48fecf2ac3da.png"
+      ],
+      "faceRect": [0.2, 0.1, 0.6, 0.7],
+      "description": "Sidekick character"
+    }
+  ],
+  "instructions": "The AI should use these reference images to generate character faces. Each character should have their face texture based on the reference image. The face should be applied to the front face of the blocky Roblox head."
+}
